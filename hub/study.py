@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 import requests, urllib.error, hashlib
 from coursekit import text,validate,outline,lesson
 import jobs as j
+import connections
 
 env=os.getenv
 
@@ -37,7 +38,7 @@ def create(req):
     with j.db() as c:
         prev=c.execute("SELECT id FROM courses WHERE request_id=?",(key,)).fetchone()
         if prev:return {"id":prev[0]}
-        if not env("DEEPSEEK_API_KEY"):return {"error":"Добавьте DEEPSEEK_API_KEY в hub/hub.env и перезапустите студию."}
+        if not env("DEEPSEEK_API_KEY"):return {"error":"Добавьте ключ DeepSeek в настройках Студии."}
         if c.execute("SELECT count(*) FROM courses WHERE created>?",(time.time()-86400,)).fetchone()[0]>=10:
             return {"error":"Достигнут лимит в 10 курсов за сутки."}
         cur=c.execute("INSERT INTO courses(title,brief,total,request_id,created) VALUES(?,?,?,?,?)",
@@ -98,7 +99,7 @@ def summary(c):
 def list_all(c):
     history=[dict(r) for r in c.execute("SELECT day,score,total,cid,idx FROM attempts ORDER BY rowid DESC LIMIT 20")]
     return dict(courses=catalog(c),history=history,clock=j.setting(c,"studyClock","19:00"),
-        telegram=bool(env("TG_OWNER") and env("TG_BOT")),key=bool(env("DEEPSEEK_API_KEY")),
+        telegram=all(connections.alerts()),key=bool(env("DEEPSEEK_API_KEY")),
         push=bool(env("PUSH_CONTACT")),zone=env("TZ","Europe/Istanbul"),today=today(),
         sent=j.setting(c,"studyNotice",""),sync=j.setting(c,"courseSync","") if env("COURSE_REPO") else "")
 
@@ -202,7 +203,7 @@ def remind():
         if not (counts["new"] or counts["due"]):return
         if not counts["due"] and c.execute("SELECT 1 FROM attempts WHERE day=?",(today(),)).fetchone():return
         devices=j.setting(c,"devices",[])
-        if not devices and not (env("TG_BOT") and env("TG_OWNER")):return
+        if not devices and not all(connections.alerts()):return
         j.put(c,"studyNotice",today())
     msg=f'Время для занятия. Повторить уроков — {counts["due"]}, новых — {counts["new"]}.'
     j.notify(msg)

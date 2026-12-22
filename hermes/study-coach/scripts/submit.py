@@ -72,6 +72,13 @@ def deliver(path):
 
 if __name__=="__main__":
     os.umask(0o077)
+    config=Path(__file__).resolve().parents[3]/"viblearn.json"
+    if config.exists() and Path(__file__).resolve().parents[2].name=="skills":
+        local=json.loads(config.read_text(encoding="utf8"))
+        if local.get("DEEPSEEK_API_KEY") and not os.getenv("DEEPSEEK_API_KEY"):
+            os.environ["DEEPSEEK_API_KEY"]=local["DEEPSEEK_API_KEY"]
+        os.environ.pop("COURSE_REPO",None)
+        for k in ("STUDY_URL","STUDY_AGENT_TOKEN"):os.environ[k]=local[k]
     if len(sys.argv)==4 and sys.argv[1]=="build":build(Path(sys.argv[2]),Path(sys.argv[3]))
     elif len(sys.argv)==3 and sys.argv[1]=="deliver":deliver(Path(sys.argv[2]))
     else:sys.exit("build BRIEF.json COURSE.json | deliver COURSE.json")

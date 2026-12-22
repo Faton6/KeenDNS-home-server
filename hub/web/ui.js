@@ -6,11 +6,12 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const btn=(a,t,c='',id='')=>`<button type="button" class="${c}" data-a="${a}" data-id="${id}">${t}</button>`
 const fmt=t=>new Date(t*1000).toLocaleString('ru',{dateStyle:'short',timeStyle:'short'})
 function toast(t){clearTimeout(timer);let el=$('#toast');(dlg.open?dlg:document.body).append(el);el.textContent=t;el.hidden=false;timer=setTimeout(()=>{el.hidden=true;document.body.append(el)},4400)}
-function close(){document.body.append($('#toast'));dlg.close()}
+function close(){document.body.append($('#toast'));dlg.close();dlg.replaceChildren()}
 dlg.oncancel=e=>{e.preventDefault();close()}
 async function api(url,body){
  let r=await fetch('/'+url,body?{method:'POST',headers:{'X-Home':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{})
  if(r.status===401){close();$('#login').hidden=false;$('#shell').hidden=true;data=null;throw Error(url==='login'?'Неверный пароль':'')}
+ if(r.status===403&&url==='connections')throw Error('На сервере укажите PUBLIC_URL, совпадающий с HTTPS-адресом Studio')
  if(!r.ok)throw Error(r.status===429?'Слишком много попыток. Подождите минуту.':'Проверьте поля и срок. Если версия изменилась, откройте карточку заново.')
  return r.json()
 }
@@ -35,7 +36,7 @@ function services(){return data.links.map(([n,u])=>`<div class="row line"><a tar
 function editLink(n='',u=''){return `<div class="row line"><input placeholder="Сервис" value="${esc(n)}"><input type="url" placeholder="https://…" value="${esc(u)}">${btn('remove','×','plain')}</div>`}
 function settings(){return `<h2>Подготовка черновиков</h2><p>Часовой пояс сервера · ${esc(data.zone)}. Время публикации выбирается при согласовании.</p>`+
 ['research','media'].map(k=>`<label>${k==='media'?'Instagram':'Исследования'}</label><div class="row" id="${k}"><select>${days.map((d,i)=>`<option value="${i}" ${data[k][0]===i?'selected':''}>${d}</option>`).join('')}</select><select>${Array.from({length:24},(_,i)=>`<option value="${i}" ${data[k][1]===i?'selected':''}>${i}:00</option>`).join('')}</select></div>`).join('')+
-`<h2>Домашние сервисы</h2><div id="links">${data.links.map(a=>editLink(...a)).join('')}</div><div class="row">${btn('add','+ Сервис','soft')}${btn('settings','Сохранить')}</div><h2>Подключения</h2><p>Состояние настроек в hub.env. Ключи здесь не отображаются и не проверяются.</p>${Object.entries({...data.integrations,...data.configured}).map(([k,v])=>`<div class="row line">${esc(names[k]||k)} <small>${v?'Настроено':'Нет данных'} ${esc(data.channels[k])}</small></div>`).join('')}`}
+`<h2>Домашние сервисы</h2><div id="links">${data.links.map(a=>editLink(...a)).join('')}</div><div class="row">${btn('add','+ Сервис','soft')}${btn('settings','Сохранить')}</div><h2>Подключения</h2><p>Проверка не запускает генерацию и не отправляет сообщения. Ниже показано наличие настроек.</p><div class="row">${btn('connect','Настроить')}${btn('diagnose','Проверить','soft')}</div><p></p>${Object.entries({...data.integrations,...data.configured}).map(([k,v])=>`<div class="row line">${esc(names[k]||k)} <small>${v?'Настроено':'Нет данных'} ${esc(data.channels[k])}</small></div>`).join('')}`}
 function render(){
  document.title=page===6?'viblearn · Контур':'Контур · Домашняя студия'
  $('nav').innerHTML=[0,6,1,2,3,4,5].map(i=>btn('page',pages[i],page===i?'active':'',i)).join('')
@@ -79,6 +80,36 @@ function openPost(id){
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-a]');if(!b||busy)return
  const a=b.dataset.a,id=Number(b.dataset.id)
+ if(a==='connect'){
+ if(location.protocol!=='https:')return toast('Откройте Studio через HTTPS')
+ modal('Подключения',`<p>Пустые поля сохраняют прежние настройки. Для Telegram укажите оба поля и сначала отправьте боту /start. Бот уведомлений не читает команды.</p>
+ ${Object.entries({DEEPSEEK_API_KEY:'Ключ DeepSeek',IMMICH_KEY:'Ключ Immich',HERMES_KEY:'Ключ Gateway · адрес задаётся на сервере',ALERT_BOT:'Telegram · токен бота',ALERT_OWNER:'Telegram · ваш числовой ID'}).map(([k,n])=>`<label>${n}<input data-secret="${k}" type="password" autocomplete="new-password"></label>`).join('')}
+ <label>Подтвердите пароль Studio<input type="password" id="reauth" autocomplete="current-password"></label>
+ ${btn('saveKeys','Сохранить')} ${btn('resetKeys','Сбросить к hub.env','plain')}
+ <h3>Hermes → viblearn</h3><p>Введите пароль выше и получите код. Новый компьютер заменит предыдущий после привязки.</p>
+ ${btn('pair','Получить код','soft')} ${btn('revoke','Отвязать','plain')}`)
+ return}
+ if(['diagnose','saveKeys','resetKeys','pair','revoke'].includes(a)){
+ busy=true
+ try{
+ if(a==='diagnose'){
+ modal('Проверка подключений','<p>Запрашиваю сервисы…</p><div id="probe"></div>')
+ const el=$('#probe'),result=await api('diagnose',{})
+ if(el.isConnected)el.parentElement.querySelector('p').textContent='Результаты проверки'
+ el.innerHTML=Object.entries(result).map(([k,v])=>`<div class="row line">${esc(k)}<small>${esc(v)}</small></div>`).join('')
+ return}
+ const password=$('#reauth').value
+ if(!password)return toast('Введите пароль Studio')
+ if(a==='resetKeys'&&!confirm('Удалить все ключи, введённые через панель, и вернуться к hub.env?'))return
+ if(a==='revoke'&&!confirm('Отключить компьютер от импорта курсов?'))return
+ const values=Object.fromEntries([...dlg.querySelectorAll('[data-secret]')].filter(e=>e.value.trim()||a==='resetKeys').map(e=>[e.dataset.secret,a==='resetKeys'?null:e.value.trim()]))
+ if(a==='saveKeys'&&!!values.ALERT_OWNER!==!!values.ALERT_BOT)return toast('Заполните оба поля Telegram')
+ const r=await api('connections',{action:a,password,values})
+ if(r.code)modal('Привязка на 5 минут',`<p>На компьютере Hermes из папки проекта запустите</p><code>python3 hermes/connect.py ${esc(location.origin)}</code><p>Введите код только в терминале</p><input readonly value="${esc(r.code)}">`)
+ else{close();await refresh(true);toast('Готово')}
+ }catch(err){toast(err.message||'Проверьте пароль Studio')}
+ finally{busy=false}
+ return}
  if(a==='caption'){
  try{await navigator.clipboard.writeText($('#copy-ig').value);toast('Подпись скопирована')}
  catch{$('#copy-ig').select();toast('Скопируйте выделенную подпись')}

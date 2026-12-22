@@ -1,3 +1,4 @@
+import connections as connectors
 import io,zipfile,threading,mimetypes,hmac
 from http.cookies import SimpleCookie
 from wsgiref.util import FileWrapper
@@ -11,11 +12,8 @@ failures=[]
 guard=threading.Lock()
 checks={}
 def probe():
-    for name,url in [("Immich",env("IMMICH_URL","http://immich-server:2283")+"/api/server/ping"),
-                     ("Nextcloud",env("CLOUD_CHECK","http://host.docker.internal:8081/status.php")),
-                     ("Portainer",env("PORT_CHECK","http://host.docker.internal:9000/api/status"))]:
-        try: checks[name]=requests.get(url,timeout=4,allow_redirects=False).status_code==200
-        except Exception:checks[name]=False
+    for name,url in connectors.homes().items():
+        if url: checks[name]=connectors.home(name,url)=="Доступно"
 
 def state():
     with j.db() as c:
@@ -24,11 +22,12 @@ def state():
             p["data"]=json.loads(p["data"])
             p["targets"]=json.loads(p["targets"])
         jobs=[dict(r) for r in c.execute("select id,kind,status,note from jobs order by id desc limit 20")]
-        links=j.setting(c,"links",[[n,env(k,"http://localhost:"+port)] for n,k,port in [
-            ("Immich","IMMICH_LINK","2283"),("Nextcloud","CLOUD_LINK","8081"),("Portainer","PORT_LINK","9000")]])
+        links=j.setting(c,"links",[[n,env(k)] for n,k in [
+            ("Immich","IMMICH_LINK"),("Nextcloud","CLOUD_LINK"),("Collabora","OFFICE_LINK"),("Portainer","PORT_LINK")] if env(k)])
         return dict(study=study.summary(c),posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
                     configured=configured(),research=j.setting(c,"research",[1,10]),media=j.setting(c,"media",[7,18]),
-                    integrations={k:bool(env(v)) for k,v in [("Hermes","HERMES_URL"),("Immich","IMMICH_KEY"),("Ollama","VISION_URL"),("Бот","TG_OWNER")]},
+                    integrations={"DeepSeek":bool(env("DEEPSEEK_API_KEY")),"Hermes Gateway":bool(env("HERMES_URL") and env("HERMES_KEY")),
+                        "Immich":bool(env("IMMICH_KEY")),"Ollama":bool(env("VISION_URL")),"Уведомления Telegram":all(connectors.alerts())},
                     channels={"tg":env("TG_CHANNEL",""),"ig":env("IG_ACCOUNT",""),"li":env("LI_PERSON",""),"x":env("X_NAME","")},
                     zone=env("TZ","Europe/Istanbul"))
 
@@ -73,17 +72,28 @@ def app(e,start):
             if not 0<size<(950000 if path in ("/agent/study","/study") else 100000):return send("400 Bad Request")
             req=json.loads(e["wsgi.input"].read(size))
             if path=="/agent/study":
-                key=env("STUDY_AGENT_TOKEN","")
-                if len(key)<32 or not hmac.compare_digest(e.get("HTTP_AUTHORIZATION","").encode(),("Bearer "+key).encode()):
+                if not connectors.paired(e.get("HTTP_AUTHORIZATION","")):
                     return send("403 Forbidden")
                 return send(body=study.ingest(req))
-            if path=="/login":
+            if path=="/pair":
+                result=connectors.exchange(req.get("code"))
+                return send(body=result) if result else send("403 Forbidden")
+            if path in ("/login","/connections"):
+                if path=="/connections":
+                    if sessions.get(sid,0)<time.time():return send("401 Unauthorized")
+                    origin=env("PUBLIC_URL","").rstrip("/")
+                    if not origin.startswith("https://") or origin!=e.get("HTTP_ORIGIN"):return send("403 Forbidden")
                 with guard:
                     failures[:]=[t for t in failures if t>time.time()-60]
                     if len(failures)>=10:return send("429 Too Many Requests")
                     if not hmac.compare_digest(str(req["password"]).encode(),env("HUB_PASSWORD").encode()):
                         failures.append(time.time())
                         return send("401 Unauthorized")
+                    if path=="/connections":
+                        if req.get("action") in ("pair","revoke"):
+                            return send(body=connectors.issue(req["action"]=="revoke"))
+                        connectors.update(req["values"])
+                        return send(body={"ok":True})
                     for key in list(sessions):
                         if sessions[key]<time.time():sessions.pop(key)
                     token=secrets.token_urlsafe(32)
@@ -99,6 +109,11 @@ def app(e,start):
             sessions.pop(sid,None)
             return send(body={"ok":True})
         if path=="/study" and method=="POST":return send(body=study.handle(req))
+        if path=="/diagnose" and method=="POST":
+            result=connectors.diagnose()
+            with j.db() as c:
+                result["Web Push"]=("Подписок: "+str(len(j.setting(c,"devices",[])))) if env("PUSH_CONTACT") else "Не настроено"
+            return send(body=result)
         if path=="/state":return send(body=state())
         if path=="/action" and method=="POST":
             j.action(req)
@@ -136,6 +151,7 @@ def app(e,start):
 
 if __name__=="__main__":
     if len(env("HUB_PASSWORD",""))<16:raise SystemExit("Set HUB_PASSWORD (16+ characters)")
+    connectors.load()
     j.start()
     study.start()
     threading.Thread(target=j.loop,args=(probe,60),daemon=True).start()

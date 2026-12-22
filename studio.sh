@@ -7,6 +7,9 @@ if [ ! -f hub/hub.env ]; then
   sed "s/^HUB_PASSWORD=.*/HUB_PASSWORD=$password/" hub/hub.env.example >hub/hub.env
   printf 'Initial local password (saved in hub/hub.env): %s\n' "$password"
 fi
+if [ "$#" -gt 0 ]; then
+  python3 configure_studio.py "$1"
+fi
 if [ -f docker-compose.yml ]; then
   set -- -f docker-compose.yml -f compose.studio.yml
 else
@@ -15,8 +18,15 @@ else
 fi
 if grep -q '^VISION_URL=http://studio-vision:11434$' hub/hub.env; then
   docker compose "$@" --profile vision up -d studio-vision
+  tries=0
+  until docker compose "$@" --profile vision exec -T studio-vision ollama list >/dev/null 2>&1; do
+    tries=$((tries+1))
+    [ "$tries" -lt 30 ] || exit 1
+    sleep 2
+  done
   model=$(sed -n 's/^VISION_MODEL=//p' hub/hub.env)
-  docker compose "$@" --profile vision exec -T studio-vision ollama pull "${model:-gemma3:4b}"
+  docker compose "$@" --profile vision exec -T studio-vision ollama show "${model:-gemma3:4b}" >/dev/null 2>&1 ||
+    docker compose "$@" --profile vision exec -T studio-vision ollama pull "${model:-gemma3:4b}"
 fi
 docker compose "$@" config -q
 docker compose "$@" up -d --no-deps --build studio

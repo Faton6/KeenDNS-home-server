@@ -38,3 +38,8 @@ services:
 volumes:
   studio-models:
   studio-data:
+
+networks:
+  cloud:
+    name: cloud
+    driver: bridge

@@ -1,5 +1,5 @@
 from sources import *
-import hmac
+import hmac, connections
 from urllib.parse import urlparse
 import mimetypes
 
@@ -9,9 +9,12 @@ def telegram(method,**body):
     return res["result"]
 
 def notify(text):
-    if env("TG_BOT") and env("TG_OWNER"):
-        try:telegram("sendMessage",chat_id=env("TG_OWNER"),text=text+"\n"+env("PUBLIC_URL",""))
-        except Exception:pass
+    bot,owner=connections.alerts()
+    if bot and owner:
+        try:
+            json_call("POST","https://api.telegram.org/bot"+bot+"/sendMessage",
+                      json={"chat_id":owner,"text":text+"\n"+env("PUBLIC_URL","")})
+        except Exception:print("Telegram notification failed",flush=True)
 
 def ticket(name,expiry):
     return hmac.new(env("HUB_PASSWORD").encode(),f"{name}/{expiry}".encode(),"sha256").hexdigest()
