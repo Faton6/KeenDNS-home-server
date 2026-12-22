@@ -1,6 +1,6 @@
 const $=q=>document.querySelector(q), dlg=$('#dialog'), names={tg:'Telegram',x:'X',li:'LinkedIn',ig:'Instagram'}
 let data,page=location.hash.startsWith('#study')?6:0,timer,files=[],previous='',busy=false
-const pages=['Обзор','Исследования','Instagram','Архив','Сервисы','Настройки','Учёба']
+const pages=['Обзор','Исследования','Instagram','Архив','Сервисы','Настройки','viblearn']
 const states={review:'На проверке',scheduled:'Запланировано',sending:'Отправка',test:'Репетиция',posted:'Опубликовано',rejected:'Отклонено',unknown:'Проверьте профиль',checked:'Проверено вручную',exported:'Выгружено'}
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(a,t,c='',id='')=>`<button type="button" class="${c}" data-a="${a}" data-id="${id}">${t}</button>`
@@ -37,14 +37,16 @@ function settings(){return `<h2>Подготовка черновиков</h2><p
 ['research','media'].map(k=>`<label>${k==='media'?'Instagram':'Исследования'}</label><div class="row" id="${k}"><select>${days.map((d,i)=>`<option value="${i}" ${data[k][0]===i?'selected':''}>${d}</option>`).join('')}</select><select>${Array.from({length:24},(_,i)=>`<option value="${i}" ${data[k][1]===i?'selected':''}>${i}:00</option>`).join('')}</select></div>`).join('')+
 `<h2>Домашние сервисы</h2><div id="links">${data.links.map(a=>editLink(...a)).join('')}</div><div class="row">${btn('add','+ Сервис','soft')}${btn('settings','Сохранить')}</div><h2>Подключения</h2><p>Состояние настроек в hub.env. Ключи здесь не отображаются и не проверяются.</p>${Object.entries({...data.integrations,...data.configured}).map(([k,v])=>`<div class="row line">${esc(names[k]||k)} <small>${v?'Настроено':'Нет данных'} ${esc(data.channels[k])}</small></div>`).join('')}`}
 function render(){
+ document.title=page===6?'viblearn · Контур':'Контур · Домашняя студия'
  $('nav').innerHTML=[0,6,1,2,3,4,5].map(i=>btn('page',pages[i],page===i?'active':'',i)).join('')
  $('#date').textContent=new Date().toLocaleDateString('ru',{weekday:'long',day:'numeric',month:'long'})
+ $('#mode').hidden=page===6
  $('#mode').textContent=data.live?'Публикация включена':'Режим репетиции'
  if(page===6){window.studyView?.();return}
  let all=data.posts, active=all.filter(p=>['review','scheduled','unknown','sending'].includes(p.state))
  let list=page===3?all.filter(p=>!active.includes(p)):page===1?active.filter(p=>p.kind==='research'):page===2?active.filter(p=>p.kind==='media'):active
  let html=`<div class="title"><h1>${page?pages[page]:'Домашняя студия'}</h1>${page<2?btn('idea','+ Идея'):page===2?btn('collect','Собрать из Immich'):page===4?btn('page','Настроить','soft',5):''}</div>`
- if(!page&&data.study)html+='<div class="row line"><div><b>Учёба</b><p>Повторить · '+data.study.due+'　Новых уроков · '+data.study.new+'</p></div>'+btn('page','К занятиям →','soft',6)+'</div>'
+ if(!page&&data.study)html+='<div class="row line"><div><b>viblearn</b><p>Повторить · '+data.study.due+'　Новых уроков · '+data.study.new+'</p></div>'+btn('page','Открыть viblearn →','soft',6)+'</div>'
  if(page===5)html+=settings()
  else if(page===4)html+='<h2>Быстрый доступ</h2>'+services()
  else{

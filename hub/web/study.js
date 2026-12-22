@@ -21,7 +21,7 @@ function home(keep=false){
  const due=active.flatMap(r=>r.lessons.filter(u=>u.review))
  const target=active.find(c=>pending(c).some(u=>u.answered))||active.find(c=>pending(c).some(u=>u.review))||active.find(next)
  const n=target&&next(target)
- let html=`<div class="title"><h1>Учёба</h1>${act('new','+ Новая тема')}</div>`
+ let html=`<div class="title"><h1>viblearn</h1>${act('new','+ Новая тема')}</div>`
  if(target)html+=`<section class="studyLead"><small>${n.answered?'Продолжить тест':n.review?'Время повторить':'Следующий урок'} · ${esc(target.title)}</small><h2>${esc(n.title)}</h2><p>${esc(n.goal)}</p>${act('read',n.answered?'Продолжить →':'Начать занятие →',target.id+'-'+n.idx)}</section>`
  else if(!active.length)html+=`<section class="studyLead"><small>ПЕРВЫЙ КУРС</small><h2>К чему готовимся?</h2><p>Вставьте требования вакансии или опишите навык. Получите короткие уроки, практику и тесты с разбором.</p>${act('demo','Попробовать без API →')}</section>`
  else if(active.every(c=>c.done===c.total))html+='<section class="studyLead"><h2>Все уроки пройдены</h2><p>Здесь появится следующее повторение.</p></section>'
@@ -38,8 +38,8 @@ function home(keep=false){
 }
 function outline(keep=false){
  const r=course
- draw(`${act('home','← Все темы','','plain')}<h1>${esc(r.title)}</h1><div class="line">${meter(r)} ${queue(r)}</div>`+
- r.lessons.map((s,i)=>`<div class="line lessonRow"><div><small>УРОК ${i+1} · ${s.labDone?"Практика ✓ · ":""} ${!s.ready?'В подготовке':s.answered?'Тест · '+s.answered+'/4':s.review?'Повторить сегодня':s.passed?'Пройден · повтор '+day(s.due):'5–8 мин'}</small><h3>${esc(s.title)}</h3><p>${esc(s.goal)}</p></div>${s.ready?act('read',s.answered?'Продолжить':s.passed?'Повторить':'Учить',r.id+'-'+i,s.passed?'soft':''):''}</div>`).join(''),!keep)
+ draw(`${act('home','← Все темы','','plain')}<h1>${esc(r.title)}</h1><div class="line">${meter(r)} ${queue(r)}</div>${guideTools(r)}`+
+ r.lessons.map((s,i)=>`<div class="line lessonRow"><div><small>УРОК ${i+1} · ${s.labDone?"Практика ✓ · ":""} ${!s.ready?'В подготовке':s.answered?'Тест · '+s.answered+'/4':s.review?'Повторить сегодня':s.passed?'Пройден · повтор '+day(s.due):s.terms?.length?'Разбор кейса':'5–8 мин'}</small><h3>${esc(s.title)}</h3><p>${esc(s.goal)}</p></div>${s.ready?act('read',s.answered?'Продолжить':s.passed?'Повторить':'Учить',r.id+'-'+i,s.passed?'soft':''):''}</div>`).join(''),!keep)
 }
 async function load(id=null,keep=false){
  const seq=++generation
@@ -48,6 +48,45 @@ async function load(id=null,keep=false){
  book=d;course=d.courses.find(c=>c.id===id&&!c.archived);lesson=unit=result=null
  if(course)outline(keep);else home(keep)
 }
+function guideTools(r,inside=false){
+ const count=new Set(r.lessons.flatMap(l=>(l.terms||[]).map(t=>t[0]))).size
+ return count?`<div class="vibtools">${act('terms','Глоссарий · '+count,'','soft')}${inside?act('terms-here','Термины урока','','plain'):''}</div>`:''
+}
+function walkthrough(l){
+ if(!l.walk?.length)return ''
+ return '<section class="steps"><h3>По шагам</h3><small>Нажмите на этап, чтобы увидеть проверку и возможный сбой.</small>'+
+ l.walk.map(([name,entry,rule,fail],i)=>`<details><summary>${i+1}　${esc(name)}</summary><p>${esc(entry)}</p><p>${esc(rule)}</p><p class="risk">${esc(fail)}</p></details>`).join('')+'</section>'
+}
+function readings(l){
+ if(!l.readings?.length)return ''
+ return '<section class="reading"><h3>Первоисточники</h3>'+l.readings.map(([publisher,title,where,prompt,url])=>
+ `<a target="_blank" rel="noopener noreferrer" href="${esc(url)}"><small>${esc(publisher)} · EN ↗</small><b>${esc(title)}</b><span>${esc(where)}</span><p>${esc(prompt)}</p></a>`).join('')+'</section>'
+}
+function dictionary(here=false){
+ const terms=new Map()
+ course.lessons.forEach((s,i)=>(s.terms||[]).forEach(([name,full,meaning])=>{
+   const term=terms.get(name)||{name,full,meaning,ids:[]}
+   term.ids.push(i);terms.set(name,term)
+ }))
+ let box=document.createElement('dialog')
+ box.className='dictionary'
+ box.innerHTML=`<div class="row"><h2>Глоссарий</h2><button class="soft" type="button" id="termClose">Готово</button></div><input id="termSearch" autocomplete="off" type="search" aria-label="Поиск по терминам и определениям" placeholder="Например, TTL или отзыв"><div class="row"><select id="termScope" aria-label="Раздел"><option value="-1">Все уроки</option>${course.lessons.map((s,i)=>s.terms?.length?`<option value="${i}">${i+1} · ${esc(s.title)}</option>`:'').join('')}</select><small id="termCount"></small></div><div class="definitions"></div>`
+ document.body.append(box)
+ const search=box.querySelector('input'),scope=box.querySelector('select'),out=box.querySelector('.definitions')
+ if(here&&unit)scope.value=String(unit.idx)
+ const norm=s=>s.toLowerCase().replaceAll('ё','е')
+ function filter(){
+   const q=norm(search.value.trim()).split(/\s+/)
+   const rows=Array.from(terms.values()).filter(t=>(scope.value==='-1'||t.ids.includes(Number(scope.value)))&&q.every(k=>norm([t.name,t.full,t.meaning].join(' ')).includes(k))).sort((a,b)=>a.name.localeCompare(b.name))
+   box.querySelector('#termCount').textContent=rows.length+' / '+terms.size
+   out.innerHTML=rows.map(t=>`<section><small>Урок ${t.ids.map(i=>i+1).join(', ')}</small><h3>${esc(t.name)}</h3><b>${esc(t.full)}</b><p>${esc(t.meaning)}</p></section>`).join('')||'<p>Совпадений нет. Измените запрос или выберите все уроки.</p>'
+   out.scrollTop=0
+ }
+ search.oninput=filter;scope.onchange=filter;box.querySelector('#termClose').onclick=()=>box.close()
+ box.onclose=()=>box.remove();filter();box.showModal()
+}
+
+
 function labForm(l,rec={}){
  return `<section class="practice" id="rules"><h3>Практикум · ${l.cases.length} проверок</h3><p>${esc(l.goal)}</p><p>Включите правила отказа. Если сработало хотя бы одно, запрос отклоняется. Меняйте выбор и сравнивайте результаты.</p>${l.flags.map((f,i)=>`<label><input type="checkbox" value="${i}" ${rec.picks?.includes(i)?'checked':''}> ${esc(f)}</label>`).join('')}<p>${act('lab','Запустить проверки')}</p><div id="labOut" aria-live="polite">${rec.solved?'Практика уже зачтена':''}</div></section>`
 }
@@ -62,7 +101,7 @@ function theoryLinks(text){
  return esc(text).replace(/https:\/\/[^\s<>"']+/g,u=>'<a href="'+u+'" target="_blank" rel="noopener noreferrer">Открыть источник ↗</a>')
 }
 function read(){
- draw(`${act('course','← К урокам',course.id,'plain')}<article class="paper"><small>УРОК ${unit.idx+1} / ${course.total}</small><h1>${esc(unit.title)}</h1><p>${theoryLinks(lesson.theory)}</p><h3>Пример</h3><p>${esc(lesson.example)}</p><div class="practice"><h3>Попробуйте сами</h3><p>${esc(lesson.practice)}</p><details><summary>Посмотреть решение</summary><p>${esc(lesson.solution)}</p></details></div>${lesson.lab?labForm(lesson.lab,lesson.record):''}${act('quiz',lesson.answers.length?'Продолжить тест':'К тесту · 4 вопроса')}<small>Учебный материал. Сверяйте важные детали с первоисточниками.</small></article>`)
+ draw(`${act('course','← К урокам',course.id,'plain')}<article class="paper"><small>УРОК ${unit.idx+1} / ${course.total}</small><h1>${esc(unit.title)}</h1>${guideTools(course,true)}<p>${theoryLinks(lesson.theory)}</p>${walkthrough(lesson)}${readings(lesson)}<h3>Пример</h3><p>${esc(lesson.example)}</p><div class="practice"><h3>Попробуйте сами</h3><p>${esc(lesson.practice)}</p><details><summary>Посмотреть решение</summary><p>${esc(lesson.solution)}</p></details></div>${lesson.lab?labForm(lesson.lab,lesson.record):''}${act('quiz',lesson.answers.length?'Продолжить тест':'К тесту · 4 вопроса')}<small>Учебный материал. Сверяйте важные детали с первоисточниками.</small></article>`)
 }
 function quiz(){
  const i=lesson.answers.length,q=lesson.quiz[i]
@@ -112,6 +151,7 @@ document.addEventListener('click',async e=>{
  const r=await call({op:'import',bundle:JSON.parse(await file.text())})
  return await load(r.id)
  }
+ if(a==='terms'||a==='terms-here')return dictionary(a==='terms-here')
  if(a==='lab'){
  const picks=Array.from(document.querySelectorAll('#rules input:checked'),v=>Number(v.value))
  const r=await call({op:'lab',id:course.id,idx:unit.idx,picks})
@@ -151,5 +191,5 @@ document.addEventListener('click',async e=>{
 })
 window.studyView=()=>{draw('<p>Открываем темы…</p>');load().catch(e=>toast(e.message))}
 if(page===6&&data)window.studyView()
-setInterval(()=>{if(page===6&&data&&!lesson&&!loading&&!dlg.open&&!document.hidden)load(course?.id,true).catch(()=>{})},8000)
+setInterval(()=>{if(page===6&&data&&!lesson&&!loading&&!dlg.open&&!document.querySelector('.dictionary')&&!document.hidden)load(course?.id,true).catch(()=>{})},8000)
 })()

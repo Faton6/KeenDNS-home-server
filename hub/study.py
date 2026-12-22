@@ -59,8 +59,12 @@ def generate():
                 if c.execute("SELECT archived FROM courses WHERE id=?",(cid,)).fetchone()[0]:
                     c.execute("UPDATE courses SET status='queued' WHERE id=?",(cid,))
                     return
-            content=lesson(row,plan,idx)
-            with j.db() as c:c.execute("INSERT INTO lessons(cid,idx,content) VALUES(?,?,?)",(cid,idx,j.dump(content)))
+            content=lesson(row,[dict(title=x["title"],goal=x["goal"]) for x in plan],idx)
+            with j.db() as c:
+                c.execute("INSERT INTO lessons(cid,idx,content) VALUES(?,?,?)",(cid,idx,j.dump(content)))
+                snapshot=json.loads(c.execute("SELECT plan FROM courses WHERE id=?",(cid,)).fetchone()[0])
+                snapshot[idx]["terms"]=content.get("terms",[])
+                c.execute("UPDATE courses SET plan=? WHERE id=?",(j.dump(snapshot),cid))
         with j.db() as c:c.execute("UPDATE courses SET status='ready',brief='' WHERE id=?",(cid,))
     except Exception as exc:
         error="Проверьте доступ к DeepSeek и формат ответа."
@@ -261,7 +265,7 @@ def ingest(payload):
         found=c.execute("SELECT id FROM courses WHERE request_id=?",(key,)).fetchone()
         if found:return {"id":found[0],"new":False}
         old=j.setting(c,"source:"+slug,None)
-        plan=[dict(title=s["title"],goal=s["goal"]) for s in data["lessons"]]
+        plan=[dict(title=s["title"],goal=s["goal"],terms=s.get("terms",[])) for s in data["lessons"]]
         cid=c.execute("INSERT INTO courses(title,brief,total,plan,status,request_id,created) VALUES(?,?,?,?,?,?,?)",
              (data["title"],"",len(plan),j.dump(plan),"ready",key,time.time())).lastrowid
         if old:c.execute("UPDATE courses SET archived=1 WHERE id=?",(old,))

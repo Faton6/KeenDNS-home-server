@@ -33,11 +33,23 @@ def validate(data):
         if len(set(options))!=4 or len(options)!=4 or type(answer)!=int or answer not in range(4):raise ValueError("quiz")
         quiz.append(dict(question=text(q["question"],600),options=options,answer=answer,why=text(q["why"],900)))
     if len(quiz)!=4 or len({q["question"] for q in quiz})!=4:raise ValueError("count")
+    if "walk" in data:
+        if not isinstance(data["walk"],list) or len(data["walk"])>12:raise ValueError("walk")
+        out["walk"]=[[text(n,130),text(v,450),text(rule,500),text(fail,500)] for n,v,rule,fail in data["walk"]]
+    if "terms" in data:
+        if not isinstance(data["terms"],list) or len(data["terms"])>20:raise ValueError("terms")
+        out["terms"]=[[text(n,100),text(full,180),text(note,600)] for n,full,note in data["terms"]]
+    if "readings" in data:
+        if not isinstance(data["readings"],list) or len(data["readings"])>6:raise ValueError("readings")
+        out["readings"]=[]
+        for publisher,title,section,prompt,url in data["readings"]:
+            if not re.fullmatch(r"https://[a-zA-Z0-9.-]+/[^\s]+",text(url,800)):raise ValueError("source URL")
+            out["readings"].append([text(publisher,120),text(title,200),text(section,240),text(prompt,400),url])
     if "lab" in data:out["lab"]=lab_schema(data["lab"])
     return dict(out,quiz=quiz)
 
 def lesson(course,plan,index):
-    return validate(ask('Подготовь только выбранный урок на 5–8 минут. Дай объяснение в 3–5 абзацах, разбор одного конкретного примера, практическое задание с эталонным решением и ровно 4 разных тестовых вопроса. Включи применение навыка в рабочей ситуации. У каждого вопроса 4 правдоподобных варианта и единственный верный. answer — индекс от 0 до 3. Объясни суть, не ссылайся на номера вариантов. Формат {"theory":"...","example":"...","practice":"...","solution":"...","quiz":[{"question":"...","options":["...","...","...","..."],"answer":0,"why":"..."}]}.',
+    return validate(ask('Подготовь только выбранный урок на 5–8 минут. Дай объяснение в 3–5 абзацах, разбор одного конкретного примера, практическое задание с эталонным решением и ровно 4 разных тестовых вопроса. Начни с реальной рабочей дилеммы. Для опытного слушателя разберись в альтернативах, последствиях и цене выбора. Избегай риторических вступлений и очевидных неправильных вариантов. Не повторяй образец термина, если он не относится к теме. Добавь 3–5 терминов, каждый в виде тройки строк [термин или аббревиатура, расшифровка или перевод, объяснение на примере]. У каждого вопроса 4 правдоподобных варианта и единственный верный. answer — индекс от 0 до 3. Объясни суть, не ссылайся на номера вариантов. Формат {"terms":[["TTL","Time to Live","Время жизни записи в кэше."]],"theory":"...","example":"...","practice":"...","solution":"...","quiz":[{"question":"...","options":["...","...","...","..."],"answer":0,"why":"..."}]}.',
         {"topic":course["title"],"plan":plan,"selected":plan[index],"context":course["brief"]}))
 
 

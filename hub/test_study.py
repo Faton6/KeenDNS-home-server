@@ -128,3 +128,26 @@ class Learning(unittest.TestCase):
             ["Valid",1,[1]],["Invalid",0,[99]]])
         with self.assertRaises(ValueError):study.ingest(self.packet)
 
+
+    def test_viblearn_guide(self):
+        unit=self.packet["lessons"][0]
+        unit["terms"]=[["TTL","Time to live","Cache lifetime"]]
+        unit["readings"]=[["Example","Title","Section","Question","https://example.org/course"]]
+        unit["walk"]=[["Start","Input","Action","Failure"]]
+        cid=study.ingest(self.packet)["id"]
+        catalog=study.handle(dict(op="catalog"))["courses"][0]
+        self.assertEqual(catalog["lessons"][0]["terms"],unit["terms"])
+        data=study.handle(dict(op="read",id=cid,idx=0))
+        self.assertEqual(data["readings"],unit["readings"])
+        self.assertEqual(data["walk"],unit["walk"])
+        unit["readings"][0][-1]="file:///example"
+        with self.assertRaises(ValueError):study.ingest(self.packet)
+
+    def test_generated_glossary(self):
+        cid=study.create(dict(title="Course",brief="Subject",count=2,request_id="new"))["id"]
+        unit=dict(self.data,terms=[["Term","Full name","Definition"]])
+        with patch.object(coursekit,"ask",side_effect=[{"lessons":self.packet["lessons"]},unit,unit]):
+            study.generate()
+        result=study.handle(dict(op="catalog"))["courses"][0]
+        self.assertEqual(result["id"],cid)
+        self.assertEqual(result["lessons"][1]["terms"],unit["terms"])

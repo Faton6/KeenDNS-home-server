@@ -26,3 +26,23 @@
 #rules input{width:20px;height:20px;vertical-align:middle}
 #labOut h3{margin-top:20px}
 #learn a{color:#145c4e}
+
+.vibtools{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#learn .vibtools button{font-size:15px;min-height:44px}
+.reading{display:grid;gap:12px}
+#learn .reading a{display:grid;gap:5px;text-decoration:none;background:#eef3ec;padding:16px;border-radius:14px;line-height:1.4}
+.reading span{font-size:14px;font-style:italic;color:#456359}
+.reading p{font-size:15px;margin-top:3px}
+.dictionary[open]{width:min(620px,96vw);display:flex;flex-direction:column;gap:12px;max-height:88dvh;overflow:hidden}
+.dictionary select{flex:1;min-width:0;width:0}
+.dictionary input,.dictionary select{font-size:16px}
+.dictionary .definitions{overflow:auto;overscroll-behavior:contain}
+.definitions section{padding:15px 2px;border-top:1px solid #d5e0d9;overflow-wrap:anywhere}
+.definitions h3{margin:4px 0}
+.definitions b{font-size:14px;color:#407060}
+.definitions p{margin:5px 0;line-height:1.55}
+@media(max-width:540px){#learn .vibtools button{padding:9px;font-size:14px}}
+
+.steps details{padding:10px 12px;border-left:3px solid #6d947c;background:#f3f6f1}
+.steps summary{line-height:1.55}.steps details p{margin:8px 0}
+#learn .steps .risk{border-radius:8px;padding:8px;background:#fff0d9;color:#794314}
