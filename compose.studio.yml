@@ -6,6 +6,8 @@ services:
     env_file: ./hub/hub.env
     ports:
       - "${HUB_BIND:-127.0.0.1}:8787:8787"
+    networks:
+      - cloud
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -29,6 +31,8 @@ services:
     image: ollama/ollama:latest
     profiles: [vision]
     restart: unless-stopped
+    networks:
+      - cloud
     volumes:
       - studio-models:/root/.ollama
 volumes:

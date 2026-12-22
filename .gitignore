@@ -1,0 +1,36 @@
+# Секреты и локальное окружение
+.env
+.env.*
+!.env-example
+hub/hub.env
+*.secret
+
+# Данные сервисов (bind-монтирования)
+/immich/
+/nextcloud/
+/nginx/
+
+# Studio runtime
+hub/data/
+studio-data/
+
+# Резервные копии и старые файлы
+_backup_*/
+*.bak
+*.bak2
+*.orig
+manager.py.bak
+
+# Логи
+*.log
+manager.log
+
+# Python
+__pycache__/
+*.pyc
+*.sqlite*
+*.db
+
+# Прочее
+*.deb
+.DS_Store

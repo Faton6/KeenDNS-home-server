@@ -1,187 +1,121 @@
-# Internet access home Infrastructure with Immich and Nextcloud
+# Home Service — домашний сервер (Immich, Nextcloud, Studio)
 
-**[Home Studio / Домашняя студия](STUDIO.md)** · Optional web dashboard, research drafts and weekly Immich selections. Run `sh studio.sh` after configuring the base stack.
+Единый репозиторий конфигурации домашнего сервера: Docker Compose, скрипт управления
+`manager.py`, веб-студия **Studio** (`hub`) с разделом обучения **viblearn** и интеграцией
+Hermes.
 
-**[viblearn](STUDY.md)** · Hermes + DeepSeek, short lessons, quizzes, spaced review and phone reminders.
+> Проект рассчитан на Linux-сервер с Docker Engine и Docker Compose v2 (проверено на Debian,
+> диск с данными может быть NTFS, смонтированный через ntfs-3g/fuseblk).
 
-**For the Russian version of this documentation, see [Russian](READMERU.md).**
+## Состав сервисов
 
-This document describes how to set up an automated Docker-based infrastructure on a Windows PC using Docker Desktop (with WSL2). The system includes:
+| Сервис | Контейнер | Порт по умолчанию | Назначение |
+|---|---|---|---|
+| Immich | `immich_server`, `immich_machine_learning`, `immich_postgres`, `immich_redis` | 5083 (web), 3003 (ML) | Основное хранилище фото и видео |
+| Nextcloud | `nextcloud` + `nextcloud_db` (MariaDB) | 8080 | Облачное хранилище документов |
+| Collabora | `collabora` | 8090 | Онлайн-редактор офисных документов для Nextcloud |
+| Studio (hub) | `home_service-studio-1` | 8787 | Веб-студия: публикации, подборки из Immich, `viblearn` |
+| Studio vision (опц.) | `studio-vision` (Ollama) | — | Локальные подписи к изображениям (профиль `vision`) |
+| Portainer / Nginx Proxy Manager | — | 9000 / 80,81,443 | Опционально, в `docker-compose.yml` закомментированы |
 
-- **Immich** for photo storage.
-- **Nextcloud** for document storage.
-- **Portainer** for container management.
-- An automated management script (`manager.py`) that:
-  - Starts/stops/updates containers.
-  - Performs backups.
-  - Monitors resource usage.
-  - Provides interactive control via a Telegram bot.
+Все контейнеры объединены в пользовательскую сеть `cloud`.
 
-> **Note:**  
-> Make sure Docker Desktop is installed with WSL2 enabled and that your Windows drive(s) (e.g., D:) are shared in Docker Desktop settings.
+## Структура репозитория
 
----
+```
+docker-compose.yml      # основной стек (Immich, Nextcloud, Collabora)
+compose.studio.yml      # дополнительный стек Studio (hub + опционально Ollama)
+.env-example            # пример окружения (скопируйте в .env и заполните секреты)
+.env                    # локальные секреты, НЕ коммитится
+manager.py              # Telegram-бот, бэкапы, health-check, мониторинг GPU
+studio.sh               # установка/запуск Studio (создаёт hub/hub.env)
+hub/                    # исходники Studio (Python + web)
+hermes/                 # навык study-coach и установщик для Hermes
+trajectory-demo/        # демо-пример для Studio
+STUDIO.md               # документация Studio (Immich, Hermes, Telegram, Instagram)
+STUDY.md                # документация viblearn (курсы, напоминания, Hermes)
+```
 
-## Table of Contents
+## Быстрый старт
 
-- [Directory Structure](#directory-structure)
-- [Configuration Files](#configuration-files)
-  - [.env File](#env-file)
-  - [docker-compose.yml](#docker-composeyml)
-  - [manager.py](#managerpy)
-- [Installation and Setup](#installation-and-setup)
-- [Creating Your Telegram Bot](#creating-your-telegram-bot)
-- [Running the Infrastructure](#running-the-infrastructure)
-- [Telegram Bot Commands](#telegram-bot-commands)
-- [Troubleshooting](#troubleshooting)
-- [Additional Recommendations](#additional-recommendations)
+1. Установите Docker Engine, Docker Compose v2 и Python 3.10+.
+2. Создайте рабочую папку (например `/media/debian/service_disk/home_service`)
+   и положите в неё файлы репозитория.
+3. Скопируйте `.env-example` в `.env` и заполните пути, порты и пароли:
+   ```bash
+   cp .env-example .env
+   ```
+4. Запустите основной стек:
+   ```bash
+   docker compose -f docker-compose.yml up -d
+   ```
+5. Запустите Studio (создаст `hub/hub.env` со случайным паролем и поднимет `studio`):
+   ```bash
+   sh studio.sh
+   ```
+   Studio будет доступна по адресу `http://<HUB_BIND>:8787`.
 
----
+Доступ к сервисам: Immich — `http://<host>:5083`, Nextcloud — `http://<host>:8080`,
+Collabora — `http://<host>:8090`, Studio — `http://<host>:8787`.
 
-## Directory Structure
+## Nextcloud
 
-Create a directory (e.g., `D:\home_service\`) with the following files from repository:
-- [.env](.env)
-- [docker-compose.yml](docker-compose.yml)
-- [manager.py](manager.py)
+- Образ закреплён в `.env` (`NEXTCLOUD_IMAGE=nextcloud:33.0`).
+  Nextcloud поддерживает обновление только **на один мажор за раз**: `33.0 → 34.0 → 35.0`.
+  Для обновления поменяйте тег, пересоздайте контейнер
+  (`docker compose -f docker-compose.yml up -d --no-deps nextcloud`) и дождитесь
+  завершения `occ upgrade` в логах (`docker logs -f nextcloud`).
+- При использовании NTFS-тома (ntfs-3g) смена владельца/прав (`chown`/`chmod`) не работает,
+  поэтому в compose заданы `user: "1000:1000"`, `APACHE_RUN_USER=#1000`,
+  `APACHE_RUN_GROUP=#1000`, а в `config.php` — `'check_data_directory_permissions' => false`.
+  Файлы данных должны принадлежать uid/gid 1000.
+- Для Nextcloud смонтирован весь каталог данных в `/var/www/html` (код + `config`, `data`,
+  `custom_apps`). Полная выкладка кода лежит в `nextcloud/nextcloud-data`.
 
-Installation and Setup
-Install Docker Desktop:
+## Studio и viblearn
 
-Ensure Docker Desktop (with WSL2 integration) is installed.
+- Установка и настройка Studio — в [STUDIO.md](STUDIO.md). Секреты Studio хранятся в
+  `hub/hub.env` (не коммитится), пароль генерируется `studio.sh`.
+- Раздел обучения `viblearn` и интеграция с Hermes — в [STUDY.md](STUDY.md).
+  На машине с Hermes выполните `sh hermes/install.sh`.
+- Studio подключена к сети `cloud`, поэтому видит Immich по адресу
+  `http://immich-server:2283` (в `hub/hub.env` по умолчанию
+  `IMMICH_URL=http://immich-server:2283`).
 
-In Docker Desktop settings, share the drive(s) you plan to use (e.g., D:).
+## Управление (manager.py)
 
-Create the Directory Structure:
+`manager.py` — Telegram-бот и автоматизация:
+- статус/запуск/остановка сервисов, health-check, обновление контейнеров;
+- ежедневные бэкапы (`BACKUP_<SERVICE>_SRC/DST`);
+- пауза контейнеров при высокой нагрузке GPU (`GPU_LOAD_THRESHOLD`).
 
-Create D:\home_service\ and place .env, docker-compose.yml, and manager.py inside.
+Переменные `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `GPU_LOAD_THRESHOLD`, `CHECK_INTERVAL`
+задаются в `.env`.
 
-Configure the .env File:
+Команды: `/help`, `/status [service]`, `/backup [service]`, `/stop [service]`,
+`/startservice [service]`, `/health [service]`, `/update`, `/metrics`.
 
-Edit D:\home_service\.env as needed.
+Пример systemd-юнита:
 
-Important: Use Windows paths (e.g., UPLOAD_LOCATION=D:\home_service\immich\immich-data).
+```ini
+[Unit]
+Description=Home Service manager
+After=docker.service
+Requires=docker.service
 
-Install Python Dependencies:
-Open CMD or PowerShell and run:
+[Service]
+WorkingDirectory=/media/debian/service_disk/home_service
+ExecStart=/usr/bin/python3 manager.py
+Restart=always
+RestartSec=10
 
-bash
-Copy
-pip install schedule psutil GPUtil python-dotenv requests python-telegram-bot
-Deploy the Containers:
-In CMD or WSL, execute:
+[Install]
+WantedBy=multi-user.target
+```
 
-bash
-Copy
-docker-compose -f D:\home_service\docker-compose.yml up -d
-Verify containers are running with:
+## Безопасность и данные
 
-bash
-Copy
-docker ps
-Access services:
-
-Immich: http://localhost:2283
-
-Nextcloud: http://localhost:8081
-
-Portainer: http://localhost:9000
-
-Run the Manager Script:
-In CMD or PowerShell, execute:
-
-bash
-Copy
-python D:\home_service\manager.py
-This script will start the containers (if Docker is available), launch the Telegram bot, and schedule automated tasks (backups, updates, resource monitoring).
-
-(Optional) Set Up Autostart for manager.py:
-To run manager.py at system startup, create a scheduled task. Open PowerShell as Administrator and run:
-
-powershell
-Copy
-$Action = New-ScheduledTaskAction -Execute 'python.exe' -Argument 'D:\home_service\manager.py'
-$Trigger = New-ScheduledTaskTrigger -AtLogOn
-$Principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
-Register-ScheduledTask -Action $Action -Trigger $Trigger -Principal $Principal -TaskName "DockerInfraManager" -Description "Automated Docker Infrastructure Manager"
-Creating Your Telegram Bot
-Create a Bot:
-
-Open Telegram and search for the official @BotFather.
-
-Start a chat with BotFather and send the command /newbot.
-
-Follow the instructions to name your bot and choose a username (must end with "bot", e.g., MyDockerBot).
-
-BotFather will provide you with a bot token (e.g., 123456789:ABCDefGhIJKlmnoPQRSTuvWXyz).
-
-Get Your Chat ID:
-
-Start a chat with your new bot.
-
-Visit @userinfobot or use another method to obtain your Telegram chat ID.
-
-Update your .env file with the token and chat ID:
-
-ini
-Copy
-TELEGRAM_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
-TELEGRAM_CHAT_ID=YOUR_TELEGRAM_CHAT_ID
-Running the Infrastructure
-Deploy Containers:
-
-bash
-Copy
-docker-compose -f D:\home_service\docker-compose.yml up -d
-Run the Manager Script:
-
-bash
-Copy
-python D:\home_service\manager.py
-Access Services:
-
-Immich: http://localhost:2283
-
-Nextcloud: http://localhost:8081
-
-Portainer: http://localhost:9000
-
-Telegram Bot Commands
-While manager.py is running, interact with your Telegram bot using these commands:
-
-/help – Display this help message.
-
-/backup [service] – Trigger a backup for a specified service (or all services if omitted).
-
-/stop [service] – Stop a specified service (or all services if omitted).
-
-/startservice [service] – Start a specified service (or all services if omitted).
-
-/status [service] – Get the status (Running/Stopped) of a specified service (or all services if omitted).
-
-/health [service] – Perform a health check on a specified service (or all services if omitted).
-
-/update – Update containers by pulling the latest images and restarting them.
-
-Troubleshooting
-Volume Issues:
-Ensure your .env file uses Windows paths (e.g., UPLOAD_LOCATION=D:\home_service\immich\immich-data) and that the drive is shared in Docker Desktop.
-
-Docker Connection Errors:
-Confirm that Docker Desktop is running.
-
-Telegram Bot Issues:
-Verify that your bot token and chat ID are correctly set in the .env file and that you have network connectivity.
-
-Additional Recommendations
-Regular Backups:
-The script schedules daily backups. Adjust the schedule in manager.py if needed.
-
-Resource Monitoring:
-The script pauses containers during high GPU load (e.g., when gaming) and resumes them afterward.
-
-Version Control:
-Use Git or another version control system to manage your configuration files.
-
-Expandability:
-To add new services, update docker-compose.yml and add corresponding backup and health-check variables in .env.
+- `.env`, `hub/hub.env` содержат пароли и токены и в git не попадают (см. `.gitignore`).
+- Каталоги данных `immich/`, `nextcloud/`, `nginx/`, резервные копии `_backup_*` не коммитятся.
+- Immich — основной сервис: не используйте `docker compose down -v` (удалит тома с БД).
+  Данные Immich: `immich/immich-data` (bind) и том `immich_db_data`.
