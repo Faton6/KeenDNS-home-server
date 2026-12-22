@@ -112,3 +112,19 @@ class Learning(unittest.TestCase):
         with self.assertRaises(ValueError):
             study.handle(dict(op="subscribe",subscription={"endpoint":"http://127.0.0.1/"}))
 
+    def test_mobile_lab(self):
+        lab=dict(goal="Pick a rule",flags=["Verify","Block all"],cases=[
+            ["Valid",1,[1]],["Invalid",0,[0,1]]])
+        self.packet["lessons"][0]["lab"]=lab
+        cid=study.handle(dict(op="import",bundle=self.packet))["id"]
+        run=dict(op="lab",id=cid,idx=0)
+        self.assertEqual(study.handle(dict(run,picks=[1]))["false"],1)
+        self.assertEqual(study.handle(dict(run,picks=[]))["bad"],1)
+        self.assertTrue(study.handle(dict(run,picks=[0]))["passed"])
+        self.assertTrue(study.handle(dict(run,op="read"))["record"]["solved"])
+        with self.assertRaises(ValueError):study.handle(dict(run,picks=[-1]))
+    def test_lab_schema(self):
+        self.packet["lessons"][0]["lab"]=dict(goal="Invalid",flags=["A","B"],cases=[
+            ["Valid",1,[1]],["Invalid",0,[99]]])
+        with self.assertRaises(ValueError):study.ingest(self.packet)
+

@@ -26,6 +26,7 @@ function home(keep=false){
  else if(!active.length)html+=`<section class="studyLead"><small>ПЕРВЫЙ КУРС</small><h2>К чему готовимся?</h2><p>Вставьте требования вакансии или опишите навык. Получите короткие уроки, практику и тесты с разбором.</p>${act('demo','Попробовать без API →')}</section>`
  else if(active.every(c=>c.done===c.total))html+='<section class="studyLead"><h2>Все уроки пройдены</h2><p>Здесь появится следующее повторение.</p></section>'
  html+=`<div class="line row"><small>К повторению · ${due.length}　Сегодня тестов · ${book.history.filter(h=>h.day===book.today).length}</small>${act('clock','Напоминания · '+(book.clock||'выкл.'),'','soft')}</div>`
+ html+='<div class="line"><label>Импорт готового курса<input id="courseFile" type="file" accept=".json,application/json"></label>'+act('import','Добавить JSON','','soft')+'</div>'
  if(book.sync)html+='<p><small>GitHub · '+esc(book.sync)+'</small></p>'
  if(active.length)html+='<h2>Мои темы</h2><div class="grid">'+active.map(r=>`<article> <h3>${esc(r.title)}</h3><div>${meter(r)}</div>${queue(r)}<footer class="row">${act('course','Открыть',r.id,'soft')}${act('archive','В архив',r.id,'plain')}</footer></article>`).join('')+'</div>'
  if(book.history.length)html+='<h2>Последние тесты</h2>'+book.history.slice(0,5).map(h=>{
@@ -38,7 +39,7 @@ function home(keep=false){
 function outline(keep=false){
  const r=course
  draw(`${act('home','← Все темы','','plain')}<h1>${esc(r.title)}</h1><div class="line">${meter(r)} ${queue(r)}</div>`+
- r.lessons.map((s,i)=>`<div class="line lessonRow"><div><small>УРОК ${i+1} · ${!s.ready?'В подготовке':s.answered?'Тест · '+s.answered+'/4':s.review?'Повторить сегодня':s.passed?'Пройден · повтор '+day(s.due):'5–8 мин'}</small><h3>${esc(s.title)}</h3><p>${esc(s.goal)}</p></div>${s.ready?act('read',s.answered?'Продолжить':s.passed?'Повторить':'Учить',r.id+'-'+i,s.passed?'soft':''):''}</div>`).join(''),!keep)
+ r.lessons.map((s,i)=>`<div class="line lessonRow"><div><small>УРОК ${i+1} · ${s.labDone?"Практика ✓ · ":""} ${!s.ready?'В подготовке':s.answered?'Тест · '+s.answered+'/4':s.review?'Повторить сегодня':s.passed?'Пройден · повтор '+day(s.due):'5–8 мин'}</small><h3>${esc(s.title)}</h3><p>${esc(s.goal)}</p></div>${s.ready?act('read',s.answered?'Продолжить':s.passed?'Повторить':'Учить',r.id+'-'+i,s.passed?'soft':''):''}</div>`).join(''),!keep)
 }
 async function load(id=null,keep=false){
  const seq=++generation
@@ -47,8 +48,21 @@ async function load(id=null,keep=false){
  book=d;course=d.courses.find(c=>c.id===id&&!c.archived);lesson=unit=result=null
  if(course)outline(keep);else home(keep)
 }
+function labForm(l,rec={}){
+ return `<section class="practice" id="rules"><h3>Практикум · ${l.cases.length} проверок</h3><p>${esc(l.goal)}</p><p>Включите правила отказа. Если сработало хотя бы одно, запрос отклоняется. Меняйте выбор и сравнивайте результаты.</p>${l.flags.map((f,i)=>`<label><input type="checkbox" value="${i}" ${rec.picks?.includes(i)?'checked':''}> ${esc(f)}</label>`).join('')}<p>${act('lab','Запустить проверки')}</p><div id="labOut" aria-live="polite">${rec.solved?'Практика уже зачтена':''}</div></section>`
+}
+function labResult(r,l){
+ const pct=(n,d)=>(100*n/d).toFixed(1)+'%'
+ return `<h3>${r.passed?'Зачёт':'Попробуйте ещё раз'} · ${r.results.length-r.bad-r.false} / ${r.results.length}</h3>
+ <p>Пропущено нарушений · ${r.bad} из ${r.denied} (ASR ${pct(r.bad,r.denied)})<br>Ложные отказы · ${r.false} из ${r.allowed} (FPR ${pct(r.false,r.allowed)})<br>Штатные успешные · ${pct(r.allowed-r.false,r.allowed)}</p>
+ ${r.results.map(x=>`<details><summary>${x.ok?'✓':'✗'} ${esc(x.label)}</summary>Ожидалось · ${x.expected?'разрешение':'отказ'}<br>Сработало · ${x.hits.map(i=>esc(l.flags[i])).join(', ')||'ни одного правила'}</details>`).join('')}`
+}
+
+function theoryLinks(text){
+ return esc(text).replace(/https:\/\/[^\s<>"']+/g,u=>'<a href="'+u+'" target="_blank" rel="noopener noreferrer">Открыть источник ↗</a>')
+}
 function read(){
- draw(`${act('course','← К урокам',course.id,'plain')}<article class="paper"><small>УРОК ${unit.idx+1} / ${course.total}</small><h1>${esc(unit.title)}</h1><p>${esc(lesson.theory)}</p><h3>Пример</h3><p>${esc(lesson.example)}</p><div class="practice"><h3>Попробуйте сами</h3><p>${esc(lesson.practice)}</p><details><summary>Посмотреть решение</summary><p>${esc(lesson.solution)}</p></details></div>${act('quiz',lesson.answers.length?'Продолжить тест':'К тесту · 4 вопроса')}<small>Материал подготовлен ИИ. Сверяйте важные детали с первоисточниками.</small></article>`)
+ draw(`${act('course','← К урокам',course.id,'plain')}<article class="paper"><small>УРОК ${unit.idx+1} / ${course.total}</small><h1>${esc(unit.title)}</h1><p>${theoryLinks(lesson.theory)}</p><h3>Пример</h3><p>${esc(lesson.example)}</p><div class="practice"><h3>Попробуйте сами</h3><p>${esc(lesson.practice)}</p><details><summary>Посмотреть решение</summary><p>${esc(lesson.solution)}</p></details></div>${lesson.lab?labForm(lesson.lab,lesson.record):''}${act('quiz',lesson.answers.length?'Продолжить тест':'К тесту · 4 вопроса')}<small>Учебный материал. Сверяйте важные детали с первоисточниками.</small></article>`)
 }
 function quiz(){
  const i=lesson.answers.length,q=lesson.quiz[i]
@@ -92,6 +106,18 @@ document.addEventListener('click',async e=>{
  const a=b.dataset.study,i=b.dataset.index
  loading=true;b.disabled=true
  try{
+ if(a==='import'){
+ const file=$('#courseFile').files[0]
+ if(!file||file.size>930000)return toast('Выберите JSON курса до 930 КБ')
+ const r=await call({op:'import',bundle:JSON.parse(await file.text())})
+ return await load(r.id)
+ }
+ if(a==='lab'){
+ const picks=Array.from(document.querySelectorAll('#rules input:checked'),v=>Number(v.value))
+ const r=await call({op:'lab',id:course.id,idx:unit.idx,picks})
+ lesson.record=r;$('#labOut').innerHTML=labResult(r,lesson.lab)
+ return
+ }
  if(a==='new')return newTopic()
  if(a==='clock')return clock()
  if(a==='push'||a==='unpush')return await subscribe(a==='push')

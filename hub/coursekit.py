@@ -33,6 +33,7 @@ def validate(data):
         if len(set(options))!=4 or len(options)!=4 or type(answer)!=int or answer not in range(4):raise ValueError("quiz")
         quiz.append(dict(question=text(q["question"],600),options=options,answer=answer,why=text(q["why"],900)))
     if len(quiz)!=4 or len({q["question"] for q in quiz})!=4:raise ValueError("count")
+    if "lab" in data:out["lab"]=lab_schema(data["lab"])
     return dict(out,quiz=quiz)
 
 def lesson(course,plan,index):
@@ -56,3 +57,27 @@ def repository(name):
     if not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+",name) or name.split("/")[-1] in (".",".."):
         raise ValueError("repository")
     return "https://api.github.com/repos/"+name
+
+def lab_schema(lab):
+    flags=[text(s,180) for s in lab["flags"]]
+    if not 2<=len(flags)<=12 or not 2<=len(lab["cases"])<=60:raise ValueError("lab")
+    cases=[]
+    for label,expected,matched in lab["cases"]:
+        if type(expected)!=int or expected not in (0,1) or not isinstance(matched,list):raise ValueError("case")
+        if len(matched)>len(flags) or any(type(i)!=int or i not in range(len(flags)) for i in matched):raise ValueError("rule")
+        cases.append([text(label,200),expected,matched])
+    if {r[1] for r in cases}!={0,1}:raise ValueError("classes")
+    return dict(goal=text(lab["goal"],800),flags=flags,cases=cases)
+
+def simulate(lab,picks):
+    if not isinstance(picks,list) or any(type(i)!=int or i not in range(len(lab["flags"])) for i in picks):
+        raise ValueError("selection")
+    results=[]
+    for label,expected,matched in lab["cases"]:
+        hits=sorted(set(picks).intersection(matched))
+        results.append(dict(label=label,ok=bool(expected)==(not hits),hits=hits,expected=expected))
+    denied=sum(1-r["expected"] for r in results)
+    allowed=len(results)-denied
+    bad=sum(not r["ok"] and not r["expected"] for r in results)
+    false=sum(not r["ok"] and r["expected"] for r in results)
+    return dict(results=results,bad=bad,false=false,denied=denied,allowed=allowed,passed=bad+false==0)

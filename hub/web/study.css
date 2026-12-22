@@ -21,3 +21,8 @@
 .paper .answer{text-align:left;color:#184e42;background:#f6f8f5;border:1px solid #d5e0d9;font-weight:500;overflow-wrap:anywhere;min-height:54px}
 #learn button:disabled{opacity:.55}
 @media(max-width:600px){#learn .lessonRow{display:grid}#learn h1{font-size:27px}#learn .paper{gap:14px}.studyLead button{width:100%}#learn .line{padding:15px}#learn .paper button{min-height:48px}}
+
+#rules label{padding:10px 6px;font-size:16px;cursor:pointer;margin:6px 0;border-bottom:1px solid #d5e0d9}
+#rules input{width:20px;height:20px;vertical-align:middle}
+#labOut h3{margin-top:20px}
+#learn a{color:#145c4e}

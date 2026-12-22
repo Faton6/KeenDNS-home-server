@@ -70,7 +70,7 @@ def app(e,start):
         if method=="POST":
             if e.get("HTTP_X_HOME")!="1" or e.get("CONTENT_TYPE")!="application/json":return send("403 Forbidden")
             size=int(e.get("CONTENT_LENGTH") or "0")
-            if not 0<size<(950000 if path=="/agent/study" else 100000):return send("400 Bad Request")
+            if not 0<size<(950000 if path in ("/agent/study","/study") else 100000):return send("400 Bad Request")
             req=json.loads(e["wsgi.input"].read(size))
             if path=="/agent/study":
                 key=env("STUDY_AGENT_TOKEN","")

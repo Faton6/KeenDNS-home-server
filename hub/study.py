@@ -79,7 +79,7 @@ def catalog(c):
             s.update(idx=i,ready=False,passed=False)
         for l in c.execute("SELECT idx,passed,due,level,round,answers FROM lessons WHERE cid=?",(r["id"],)):
             s=plan[l["idx"]]
-            s.update(ready=True,passed=bool(l["passed"]),due=l["due"],attempts=l["round"],
+            s.update(ready=True,labDone=j.setting(c,"lab:%d:%d"%(r["id"],l["idx"]),{}).get("solved",False),passed=bool(l["passed"]),due=l["due"],attempts=l["round"],
                 review=bool(l["due"] and l["due"]<=today()),answered=len(json.loads(l["answers"])))
         course.update(lessons=plan,done=sum(s["passed"] for s in plan),ready=sum(s["ready"] for s in plan))
         result.append(course)
@@ -104,6 +104,7 @@ def graded(quiz,answers):
 
 def handle(req):
     op=req["op"]
+    if op=="import":return ingest(req["bundle"])
     if op=="demo":return demo()
     if op=="create":return create(req)
     if op=="publicKey":return {"key":push_key()}
@@ -141,7 +142,17 @@ def handle(req):
         content=json.loads(row["content"])
         quiz=content.pop("quiz")
         answers=json.loads(row["answers"])
+        key=f"lab:{cid}:{idx}"
+        if op=="lab" and not course["archived"]:
+            from coursekit import simulate
+            result=simulate(content["lab"],req["picks"])
+            record=j.setting(c,key,{})
+            record.update(picks=req["picks"],tries=record.get("tries",0)+1,
+                          solved=result["passed"] or record.get("solved",False))
+            j.put(c,key,record)
+            return dict(result,**record)
         if op=="read":
+            if "lab" in content:content["record"]=j.setting(c,key,{})
             public=[dict(question=q["question"],options=q["options"]) for q in quiz]
             return dict(content,quiz=public,answers=graded(quiz,answers),turn=row["round"])
         if op!="answer" or course["archived"] or req["turn"]!=row["round"] or req["index"]!=len(answers):
@@ -258,6 +269,8 @@ def ingest(payload):
             content=j.dump(validate(u))
             previous=c.execute("SELECT * FROM lessons WHERE cid=? AND content=?",(old,content)).fetchone()
             if previous:
+                saved=j.setting(c,"lab:%d:%d"%(old,previous["idx"]),None)
+                if saved:j.put(c,f"lab:{cid}:{idx}",saved)
                 c.execute("INSERT INTO lessons VALUES(?,?,?,?,?,?,?,?)",(cid,idx,content,previous["answers"],
                           previous["round"],previous["level"],previous["due"],previous["passed"]))
             else:c.execute("INSERT INTO lessons(cid,idx,content) VALUES(?,?,?)",(cid,idx,content))
