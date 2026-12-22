@@ -17,6 +17,8 @@ def db():
     finally:conn.close()
 
 def init():
+    import study
+    study.init()
     with db() as c:
         c.executescript("""
         create table if not exists posts(id integer primary key, kind text, state text, rev integer, data text, due real, targets text, context text);

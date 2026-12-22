@@ -2,6 +2,7 @@ import io,zipfile,threading,mimetypes,hmac
 from http.cookies import SimpleCookie
 from wsgiref.util import FileWrapper
 import jobs as j
+import study
 from sources import *
 from publish import ticket,configured
 
@@ -25,7 +26,7 @@ def state():
         jobs=[dict(r) for r in c.execute("select id,kind,status,note from jobs order by id desc limit 20")]
         links=j.setting(c,"links",[[n,env(k,"http://localhost:"+port)] for n,k,port in [
             ("Immich","IMMICH_LINK","2283"),("Nextcloud","CLOUD_LINK","8081"),("Portainer","PORT_LINK","9000")]])
-        return dict(posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
+        return dict(study=study.summary(c),posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
                     configured=configured(),research=j.setting(c,"research",[1,10]),media=j.setting(c,"media",[7,18]),
                     integrations={k:bool(env(v)) for k,v in [("Hermes","HERMES_URL"),("Immich","IMMICH_KEY"),("Ollama","VISION_URL"),("Бот","TG_OWNER")]},
                     channels={"tg":env("TG_CHANNEL",""),"ig":env("IG_ACCOUNT",""),"li":env("LI_PERSON",""),"x":env("X_NAME","")},
@@ -59,7 +60,7 @@ def app(e,start):
     try:
         if path=="/health":return send(body={"ok":True})
         if method not in ("GET","POST","HEAD"):return send("405 Method Not Allowed")
-        if path in ("/","/index.html","/ui.js","/ui.css","/icon.svg","/app.webmanifest"):
+        if path in ("/","/index.html","/ui.js","/ui.css","/icon.svg","/app.webmanifest","/study.js","/study.css","/sw.js"):
             file=ROOT/"web"/(path[1:] or "index.html")
             return send(body=file.read_bytes(),mime={".js":"application/javascript",".html":"text/html; charset=utf-8",
                 ".css":"text/css",".svg":"image/svg+xml",".webmanifest":"application/manifest+json"}[file.suffix])
@@ -69,8 +70,13 @@ def app(e,start):
         if method=="POST":
             if e.get("HTTP_X_HOME")!="1" or e.get("CONTENT_TYPE")!="application/json":return send("403 Forbidden")
             size=int(e.get("CONTENT_LENGTH") or "0")
-            if not 0<size<100000:return send("400 Bad Request")
+            if not 0<size<(950000 if path=="/agent/study" else 100000):return send("400 Bad Request")
             req=json.loads(e["wsgi.input"].read(size))
+            if path=="/agent/study":
+                key=env("STUDY_AGENT_TOKEN","")
+                if len(key)<32 or not hmac.compare_digest(e.get("HTTP_AUTHORIZATION","").encode(),("Bearer "+key).encode()):
+                    return send("403 Forbidden")
+                return send(body=study.ingest(req))
             if path=="/login":
                 with guard:
                     failures[:]=[t for t in failures if t>time.time()-60]
@@ -92,6 +98,7 @@ def app(e,start):
         if path=="/logout" and method=="POST":
             sessions.pop(sid,None)
             return send(body={"ok":True})
+        if path=="/study" and method=="POST":return send(body=study.handle(req))
         if path=="/state":return send(body=state())
         if path=="/action" and method=="POST":
             j.action(req)
@@ -130,9 +137,10 @@ def app(e,start):
 if __name__=="__main__":
     if len(env("HUB_PASSWORD",""))<16:raise SystemExit("Set HUB_PASSWORD (16+ characters)")
     j.start()
+    study.start()
     threading.Thread(target=j.loop,args=(probe,60),daemon=True).start()
     try:from waitress import serve
     except ImportError:
         from wsgiref.simple_server import make_server
         make_server("127.0.0.1",8787,app).serve_forever()
-    else:serve(app,host="0.0.0.0",port=8787,threads=8,max_request_body_size=100000)
+    else:serve(app,host="0.0.0.0",port=8787,threads=8,max_request_body_size=950000)
