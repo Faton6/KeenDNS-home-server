@@ -1,0 +1,28 @@
+*{box-sizing:border-box}body{margin:0;background:#f6f6f0;color:#1b332f;font:15px/1.5 "Segoe UI",Arial,sans-serif}
+[hidden]{display:none!important}#shell{display:grid;grid-template-columns:225px 1fr;min-height:100vh}
+aside{background:#e8ede5;padding:32px 18px;display:flex;flex-direction:column;gap:40px}
+strong{font-size:23px;display:flex;align-items:center;gap:11px;padding-left:9px;letter-spacing:-1px}
+nav{display:grid;gap:5px}nav button,.plain{color:#405951;text-align:left;background:none}
+button,.btn{font:inherit;font-weight:600;background:#184e42;color:white;cursor:pointer;border:none;padding:11px 17px;border-radius:11px;display:inline-block;text-decoration:none}
+button:hover,.btn:hover{filter:brightness(.91)}.plain:hover,nav button:hover,.soft{background:#e9eee7;color:#22453d}
+.active{background:#fff;color:#184e42}#exit{margin-top:auto}main{padding:32px 5vw 70px;max-width:1450px;min-width:0;width:100%;margin:auto;margin-top:0}
+header,.row,.title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{color:#62736b;margin:0 0 32px;border-bottom:1px solid #daded6;padding-bottom:18px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,3vw,42px);letter-spacing:-1.6px;line-height:1.2;font-weight:600}h2{font-size:21px;letter-spacing:-.4px;margin:32px 0 15px}
+h3{font-size:20px;line-height:1.3;letter-spacing:-.35px}p,small{color:#5d706a;overflow-wrap:anywhere;white-space:pre-wrap}small{font-size:13px}
+.badge,#mode{border-radius:8px;padding:5px 10px;background:#e6efe6;color:#285d4f;font-weight:600;font-size:13px}
+.warn,#mode{background:#f9e9c9;color:#754815}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;margin-top:18px}
+article,#login,dialog,.line{background:#fff;border:1px solid #e0e5dd;border-radius:18px;padding:23px;min-width:0}
+article{display:flex;flex-direction:column;gap:16px;overflow-wrap:anywhere}article footer{margin-top:auto}article p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.hero{margin-top:24px;padding:28px;border-radius:20px;background:#184e42;color:white;display:flex;gap:32px;align-items:center;flex-wrap:wrap}
+.hero b{font:48px Georgia,serif;color:#d7f694;display:block;line-height:1.15}.hero button{margin-left:auto;background:#d7f694;color:#183d32}
+.line{margin:9px 0;padding:16px 19px;border-radius:13px}.line a{color:#185346;font-weight:600;text-decoration:none}
+#login{width:min(390px,92vw);margin:14vh auto;padding:34px}#login h1{margin-top:12px}#login button{width:100%;margin-top:18px}
+label{display:block;font-weight:600;margin:17px 0 6px}input,select,textarea{width:100%;padding:11px 13px;border:1px solid #cdd7cf;background:#fbfcf9;color:#203a35;border-radius:9px;font:inherit;min-width:0}
+textarea{resize:vertical;line-height:1.58}input[type=checkbox]{width:auto;accent-color:#184e42}dialog{width:min(740px,96vw);max-height:93dvh;padding:26px;color:inherit}dialog::backdrop{background:#102c27a6}
+dialog h2{margin:0}dialog footer{margin-top:22px;display:flex;gap:9px;flex-wrap:wrap}.danger{color:#913a28;background:#fbece8}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#183c34;color:white;padding:13px 20px;z-index:9;border-radius:12px;width:max-content;max-width:90vw}
+.cover{height:225px;object-fit:contain;background:#eef0eb;border-radius:11px;width:100%}.shots{display:flex;overflow-x:auto;gap:12px;margin:18px 0;scroll-snap-type:x mandatory}
+.shots div{min-width:min(82%,340px);scroll-snap-align:start}.shots img,.shots video{width:100%;max-height:52vh;object-fit:contain;background:#eef0eb;border-radius:10px}
+.line input{flex:1;min-width:110px}.dot{color:#248365}.muted{color:#798982}.padded{margin-top:20px}
+@media(max-width:780px){#shell{display:block}aside{padding:13px 14px;display:grid;grid-template-columns:1fr auto;gap:9px}nav{grid-row:2;grid-column:1/3;display:flex;overflow:auto}nav button{white-space:nowrap;padding:9px 12px}main{padding:20px 16px 70px}header{font-size:12px;margin-bottom:20px}.hero{gap:15px;padding:20px}.hero button{margin:0;width:100%}.hero b{font-size:33px}article,dialog{padding:17px}#exit{grid-column:2;grid-row:1}}

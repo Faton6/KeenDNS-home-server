@@ -1,5 +1,7 @@
 # Internet access home Infrastructure with Immich and Nextcloud
 
+**[Home Studio / Домашняя студия](STUDIO.md)** · Optional web dashboard, research drafts and weekly Immich selections. Run `sh studio.sh` after configuring the base stack.
+
 **For the Russian version of this documentation, see [Russian](READMERU.md).**
 
 This document describes how to set up an automated Docker-based infrastructure on a Windows PC using Docker Desktop (with WSL2). The system includes:
