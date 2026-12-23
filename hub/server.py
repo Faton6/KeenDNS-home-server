@@ -11,6 +11,9 @@ sessions={}
 failures=[]
 guard=threading.Lock()
 checks={}
+def service_token(e):
+    expected=env("STUDIO_SERVICE_TOKEN","")
+    return len(expected)>=32 and hmac.compare_digest(e.get("HTTP_AUTHORIZATION",""),"Bearer "+expected)
 def probe():
     for name,url in connectors.homes().items():
         if url: checks[name]=connectors.home(name,url)=="Доступно"
@@ -63,7 +66,7 @@ def app(e,start):
             file=ROOT/"web"/(path[1:] or "index.html")
             return send(body=file.read_bytes(),mime={".js":"application/javascript",".html":"text/html; charset=utf-8",
                 ".css":"text/css",".svg":"image/svg+xml",".webmanifest":"application/manifest+json"}[file.suffix])
-        if not env("HUB_PASSWORD") or len(env("HUB_PASSWORD"))<16:return send("503 Service Unavailable")
+        if not service_token(e) and (not env("HUB_PASSWORD") or len(env("HUB_PASSWORD"))<16):return send("503 Service Unavailable")
         cookies=SimpleCookie(e.get("HTTP_COOKIE",""))
         sid=cookies["hub"].value if "hub" in cookies else ""
         if method=="POST":
@@ -80,9 +83,9 @@ def app(e,start):
                 return send(body=result) if result else send("403 Forbidden")
             if path in ("/login","/connections"):
                 if path=="/connections":
-                    if sessions.get(sid,0)<time.time():return send("401 Unauthorized")
+                    if not service_token(e) and sessions.get(sid,0)<time.time():return send("401 Unauthorized")
                     origin=env("PUBLIC_URL","").rstrip("/")
-                    if not origin.startswith("https://") or origin!=e.get("HTTP_ORIGIN"):return send("403 Forbidden")
+                    if not service_token(e) and (not origin.startswith("https://") or origin!=e.get("HTTP_ORIGIN")):return send("403 Forbidden")
                 with guard:
                     failures[:]=[t for t in failures if t>time.time()-60]
                     if len(failures)>=10:return send("429 Too Many Requests")
@@ -104,7 +107,7 @@ def app(e,start):
         if delivery:
             exp,mac,name=delivery.groups()
             if env("LIVE")!="1" or int(exp)<time.time() or not hmac.compare_digest(mac,ticket(name,exp)):return send("403 Forbidden")
-        elif sessions.get(sid,0)<time.time():return send("401 Unauthorized")
+        elif not service_token(e) and sessions.get(sid,0)<time.time():return send("401 Unauthorized")
         if path=="/logout" and method=="POST":
             sessions.pop(sid,None)
             return send(body={"ok":True})

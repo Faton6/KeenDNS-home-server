@@ -21,12 +21,12 @@ class Studio(unittest.TestCase):
             for k in ["media","research"]:jobs.put(c,k,[0,0])
         self.example=server.state()["posts"][0]
         self.req=dict(id=1,rev=1,action="approve",copy=self.example["data"],targets=["tg"])
-    def http(self,url,body=None,cookie="",header="1"):
+    def http(self,url,body=None,cookie="",header="1",auth=""):
         payload=json.dumps(body).encode()
         meta={}
         def begin(status,headers):meta.update(status=status,headers=dict(headers))
         result=server.app({"PATH_INFO":url,"REQUEST_METHOD":"POST" if body else "GET",
-            "HTTP_X_HOME":header,"HTTP_COOKIE":cookie,"CONTENT_TYPE":"application/json",
+            "HTTP_X_HOME":header,"HTTP_COOKIE":cookie,"HTTP_AUTHORIZATION":auth,"CONTENT_TYPE":"application/json",
             "CONTENT_LENGTH":len(payload),"wsgi.input":io.BytesIO(payload)},begin)
         data=b"".join(result)
         if hasattr(result,"close"):result.close()
@@ -40,6 +40,14 @@ class Studio(unittest.TestCase):
         self.assertEqual(self.http("/action",self.req,sid,"")[0],403)
         self.http("/logout",dict(ok=True),sid)
         self.assertEqual(self.http("/state",cookie=sid)[0],401)
+    def test_service_token(self):
+        token="s"*64
+        with patch.dict(os.environ,{"STUDIO_SERVICE_TOKEN":token}):
+            self.assertEqual(self.http("/state",auth="Bearer "+token)[0],200)
+            self.assertEqual(self.http("/state",auth="Bearer "+"x"*64)[0],401)
+            self.assertEqual(self.http("/state")[0],401)
+            self.assertEqual(self.http("/action",self.req,auth="Bearer "+token)[0],200)
+            self.assertEqual(self.http("/connections",dict(action="token",password="wrong",values={}),auth="Bearer "+token)[0],401)
     def test_download(self):
         self.assertEqual(self.http("/export/1")[0],401)
         z=zipfile.ZipFile(io.BytesIO(self.http("/export/1",cookie=self.login())[1]))
