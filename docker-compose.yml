@@ -131,6 +131,7 @@ services:
       - password=${NEXTCLOUD_PASSWORD}
       - username=${NEXTCLOUD_USER}
       - domain=nextcloud.kesha6.netcraze.pro
+      - extra_params=--o:ssl.enable=false
     ports:
       - 8090:9980
 

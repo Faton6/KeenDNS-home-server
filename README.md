@@ -61,7 +61,7 @@ Collabora — `http://<host>:8090`, Studio — `http://<host>:8787`.
 ## Nextcloud
 
 - Образ закреплён в `.env` (`NEXTCLOUD_IMAGE=nextcloud:35.0`).
-  Nextcloud поддерживает обновление только **на один мажор за раз**: `например 34.0 → 35.0`.
+  Nextcloud поддерживает обновление только **на один мажор за раз** (например, `34.0 → 35.0`).
   Для обновления поменяйте тег, пересоздайте контейнер
   (`docker compose -f docker-compose.yml up -d --no-deps nextcloud`) и дождитесь
   завершения `occ upgrade` в логах (`docker logs -f nextcloud`).
@@ -71,6 +71,14 @@ Collabora — `http://<host>:8090`, Studio — `http://<host>:8787`.
   Файлы данных должны принадлежать uid/gid 1000.
 - Для Nextcloud смонтирован весь каталог данных в `/var/www/html` (код + `config`, `data`,
   `custom_apps`). Полная выкладка кода лежит в `nextcloud/nextcloud-data`.
+
+## Collabora
+
+- Collabora (Nextcloud Office) работает по HTTP на порту 8090; внутри сети `cloud` доступен
+  как `http://collabora:9980` (задано `extra_params=--o:ssl.enable=false`).
+- В Nextcloud (`richdocuments`): `wopi_url = http://collabora:9980` (сервер-сервер),
+  `public_wopi_url = https://collabora.<домен>` (для браузера; нужен HTTPS-форвард
+  KeenDNS/прокси на `http://<host>:8090`), `disable_certificate_verification = yes`.
 
 ## Studio и viblearn
 
