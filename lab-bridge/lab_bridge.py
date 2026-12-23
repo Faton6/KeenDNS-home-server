@@ -375,7 +375,7 @@ def ssh_ready():
     code, out, err = run([
         "ssh", "-i", LOCAL_AI_SSH_KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
         "-o", "UserKnownHostsFile=" + LOCAL_AI_KNOWN_HOSTS, "-o", "ConnectTimeout=4",
-        "-o", "ProxyCommand=none", f"{LOCAL_AI_SSH_USER}@{LOCAL_AI_HOST}", "uptime -p",
+        "-o", "ProxyCommand=none", f"{LOCAL_AI_SSH_USER}@{LOCAL_AI_HOST}", "hostname",
     ], timeout=8)
     return code == 0, sanitize((out or err).strip())[:120]
 
@@ -386,13 +386,19 @@ def model_ready():
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         response = opener.open(LOCAL_AI_MODEL_URL, timeout=4)
-        body = json.loads(response.read().decode())
-    except (urllib.error.URLError, OSError, ValueError):
+        raw = response.read().decode()
+    except (urllib.error.URLError, OSError):
         return False
-    names = [str(m.get("id") or "") for m in (body.get("data") or []) if isinstance(m, dict)]
-    if LOCAL_AI_ALIAS:
-        return LOCAL_AI_ALIAS in names
-    return bool(names)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return True  # plain 2xx health/status response
+    if isinstance(body, dict) and isinstance(body.get("data"), list):
+        names = [str(m.get("id") or "") for m in body["data"] if isinstance(m, dict)]
+        if LOCAL_AI_ALIAS:
+            return LOCAL_AI_ALIAS in names
+        return bool(names)
+    return True
 
 
 def local_ai_status():
@@ -408,7 +414,7 @@ def local_ai_status():
         "model": {"url": LOCAL_AI_MODEL_URL, "alias": LOCAL_AI_ALIAS, "ready": False},
     }
     ping = run(["ping", "-c", "1", "-W", "2", LOCAL_AI_HOST], timeout=5)[0] == 0
-    answered = ping or tcp_open(22) or tcp_open(1234)
+    answered = ping or tcp_open(22) or tcp_open(8080)
     if polling_until > now:
         # While a wake window is open, report real progress instead of a blind timer.
         if not answered:
