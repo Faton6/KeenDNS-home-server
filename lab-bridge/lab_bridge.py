@@ -407,11 +407,13 @@ def local_ai_status():
         "ssh": "not_configured" if not ssh_configured() else "configured",
         "model": {"url": LOCAL_AI_MODEL_URL, "alias": LOCAL_AI_ALIAS, "ready": False},
     }
-    if polling_until > now:
-        result.update(state="starting", label=LABELS["starting"], detail=f"ожидание до {int(polling_until - now)} с")
-        return result
     ping = run(["ping", "-c", "1", "-W", "2", LOCAL_AI_HOST], timeout=5)[0] == 0
     answered = ping or tcp_open(22) or tcp_open(1234)
+    if polling_until > now:
+        # While a wake window is open, report real progress instead of a blind timer.
+        if not answered:
+            result.update(state="starting", label=LABELS["starting"], detail=f"ожидание до {int(polling_until - now)} с")
+            return result
     if not answered:
         result.update(state="offline", label=LABELS["offline"], detail="ping и порты не отвечают")
         return result
