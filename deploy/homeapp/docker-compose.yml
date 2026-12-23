@@ -1,0 +1,23 @@
+services:
+  homarr:
+    image: ghcr.io/homarr-labs/homarr:v2.17.1@sha256:b0b3ce2b5c025331b78c899938eefc56e073bfe973cb387a0d44957cf60ef33a
+    container_name: homarr
+    restart: unless-stopped
+    ports:
+      - "192.168.1.100:7575:7575"
+    env_file:
+      - /etc/homeapp/homarr.env
+    volumes:
+      - ./appdata:/appdata
+    networks:
+      - homeapp
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  homeapp:
+    name: homeapp
+    driver: bridge

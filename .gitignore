@@ -12,3 +12,5 @@ projects/
 .idea/
 
 # ПЕРЕИМЕНУЙ ЭТОТ ФАЙЛ В .gitignore
+
+homarr/
