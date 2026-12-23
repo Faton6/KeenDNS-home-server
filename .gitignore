@@ -1,0 +1,14 @@
+.env
+*.env
+__pycache__/
+*.pyc
+ctf-workspace/
+postgres-data/
+logs/
+projects/
+*.log
+.DS_Store
+.vscode/
+.idea/
+
+# ПЕРЕИМЕНУЙ ЭТОТ ФАЙЛ В .gitignore
