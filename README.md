@@ -60,8 +60,8 @@ Collabora — `http://<host>:8090`, Studio — `http://<host>:8787`.
 
 ## Nextcloud
 
-- Образ закреплён в `.env` (`NEXTCLOUD_IMAGE=nextcloud:33.0`).
-  Nextcloud поддерживает обновление только **на один мажор за раз**: `33.0 → 34.0 → 35.0`.
+- Образ закреплён в `.env` (`NEXTCLOUD_IMAGE=nextcloud:35.0`).
+  Nextcloud поддерживает обновление только **на один мажор за раз**: `например 34.0 → 35.0`.
   Для обновления поменяйте тег, пересоздайте контейнер
   (`docker compose -f docker-compose.yml up -d --no-deps nextcloud`) и дождитесь
   завершения `occ upgrade` в логах (`docker logs -f nextcloud`).
