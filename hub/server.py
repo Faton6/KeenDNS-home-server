@@ -14,6 +14,15 @@ checks={}
 def service_token(e):
     expected=env("STUDIO_SERVICE_TOKEN","")
     return len(expected)>=32 and hmac.compare_digest(e.get("HTTP_AUTHORIZATION",""),"Bearer "+expected)
+def service_allowed(path,method,req):
+    # A bridge token cannot grant approval, resolve uncertain outcomes,
+    # export media, change settings, or submit learning progress.
+    if method=="GET":return path=="/state"
+    if method!="POST" or not isinstance(req,dict):return False
+    if path=="/study":return req.get("op") in ("catalog","read")
+    if path=="/action":return req.get("action") in ("save","reject","restore","cancel","generate","retry")
+    return False
+
 def probe():
     for name,url in connectors.homes().items():
         if url: checks[name]=connectors.home(name,url)=="Доступно"
@@ -67,6 +76,8 @@ def app(e,start):
             return send(body=file.read_bytes(),mime={".js":"application/javascript",".html":"text/html; charset=utf-8",
                 ".css":"text/css",".svg":"image/svg+xml",".webmanifest":"application/manifest+json"}[file.suffix])
         if not service_token(e) and (not env("HUB_PASSWORD") or len(env("HUB_PASSWORD"))<16):return send("503 Service Unavailable")
+        if service_token(e) and method!="POST" and not service_allowed(path,method,None):
+            return send("403 Forbidden")
         cookies=SimpleCookie(e.get("HTTP_COOKIE",""))
         sid=cookies["hub"].value if "hub" in cookies else ""
         if method=="POST":
@@ -74,6 +85,8 @@ def app(e,start):
             size=int(e.get("CONTENT_LENGTH") or "0")
             if not 0<size<(950000 if path in ("/agent/study","/study") else 100000):return send("400 Bad Request")
             req=json.loads(e["wsgi.input"].read(size))
+            if service_token(e) and not service_allowed(path,method,req):
+                return send("403 Forbidden")
             if path=="/agent/study":
                 if not connectors.paired(e.get("HTTP_AUTHORIZATION","")):
                     return send("403 Forbidden")

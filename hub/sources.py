@@ -29,6 +29,21 @@ def model(prompt,images=None):
         json={"model":env("HERMES_MODEL","hermes-agent"),"messages":[{"role":"user","content":prompt}]})
     return out["choices"][0]["message"]["content"].strip()
 
+def paper_id(url):
+    from urllib.parse import urlsplit
+    try:
+        parts=urlsplit(url.strip())
+    except ValueError:
+        return url
+    host=(parts.hostname or "").lower()
+    path=parts.path.rstrip("/")
+    if host in ("arxiv.org","www.arxiv.org","export.arxiv.org"):
+        match=re.fullmatch(r"/(?:abs|pdf|html)/([0-9]{4}[.][0-9]{4,5})(?:v[0-9]+)?(?:[.]pdf)?",path)
+        if match:return "arxiv:"+match[1]
+    if host in ("doi.org","dx.doi.org") and path.lower().startswith("/10."):
+        return "doi:"+path.lower()
+    return url.strip()
+
 def research(note,history):
     if note=="/first":
         return json.loads((ROOT/"first.json").read_text(encoding="utf8"))
@@ -45,7 +60,7 @@ def research(note,history):
         url=data["source"]
         if not re.fullmatch(r"https://[^\s]+",url) or any(url not in data[k] for k in ("tg","x","li")):
             raise ValueError("source")
-        if url in history: raise ValueError("duplicate")
+        if any(paper_id(url)==paper_id(previous) for previous in history if isinstance(previous,str)): raise ValueError("duplicate")
     return data
 
 def ff(*args,timeout=240):
@@ -73,6 +88,14 @@ def immich(path,**kw):
     return requests.request("POST" if "json" in kw else "GET",
         env("IMMICH_URL","http://immich-server:2283").rstrip("/")+"/api/"+path,
         headers={"x-api-key":env("IMMICH_KEY","")},timeout=100,allow_redirects=False,**kw)
+
+def video_seconds(raw):
+    # Immich v3 sends milliseconds, earlier releases used HH:MM:SS.sss.
+    if type(raw) in (float,int):
+        return raw/1000
+    if isinstance(raw,str) and re.fullmatch(r"[0-9]+(?::[0-9]{1,2}){0,2}(?:[.][0-9]+)?", raw):
+        return sum(float(v)*60**n for n,v in enumerate(reversed(raw.split(":"))))
+    return None
 
 def candidates(used):
     if not env("IMMICH_KEY"): raise ValueError("Immich")
@@ -105,10 +128,9 @@ def candidates(used):
         if not album and env("SCOPE","timeline")!="timeline" and not a.get("isFavorite"):continue
         if re.search("screenshot|screen.record|скриншот|запись экрана",a.get("originalFileName",""),re.I):continue
         if a["type"] not in ("IMAGE","VIDEO"):continue
-        if a["type"]=="VIDEO" and a.get("duration"):
-            try:
-                if sum(float(v)*60**n for n,v in enumerate(reversed(a["duration"].split(":"))))<3:continue
-            except ValueError:continue
+        if a["type"]=="VIDEO":
+            seconds=video_seconds(a.get("duration"))
+            if seconds is not None and seconds<3:continue
         day=(a.get("localDateTime") or a["fileCreatedAt"])[:10]
         days[day].append(a)
         seen.add(i)

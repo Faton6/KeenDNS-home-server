@@ -46,8 +46,12 @@ class Studio(unittest.TestCase):
             self.assertEqual(self.http("/state",auth="Bearer "+token)[0],200)
             self.assertEqual(self.http("/state",auth="Bearer "+"x"*64)[0],401)
             self.assertEqual(self.http("/state")[0],401)
-            self.assertEqual(self.http("/action",self.req,auth="Bearer "+token)[0],200)
-            self.assertEqual(self.http("/connections",dict(action="token",password="wrong",values={}),auth="Bearer "+token)[0],401)
+            self.assertEqual(self.http("/action",self.req,auth="Bearer "+token)[0],403)
+            self.assertEqual(self.http("/connections",dict(action="token",password="wrong",values={}),auth="Bearer "+token)[0],403)
+            self.assertEqual(self.http("/study",dict(op="demo"),auth="Bearer "+token)[0],403)
+            self.assertEqual(self.http("/export/1",auth="Bearer "+token)[0],403)
+            self.assertEqual(self.http("/study",dict(op="catalog"),auth="Bearer "+token)[0],200)
+            self.assertEqual(self.http("/action",dict(self.req,action="save"),auth="Bearer "+token)[0],200)
     def test_download(self):
         self.assertEqual(self.http("/export/1")[0],401)
         z=zipfile.ZipFile(io.BytesIO(self.http("/export/1",cookie=self.login())[1]))
@@ -93,6 +97,20 @@ class Studio(unittest.TestCase):
             items=sources.candidates(set())
             self.assertEqual([x["id"] for _,_,g in items for x in g],["first","second"])
             self.assertNotIn("isFavorite",get.call_args.kwargs["json"])
+    def test_immich_duration(self):
+        for value in (3000,3500,0,2999,"00:00:02.500","00:00:03.100",None):
+            video=dict(id="clip",type="VIDEO",fileCreatedAt="2026-03-01T10:00:00Z",duration=value)
+            page=Mock()
+            page.json.return_value={"assets":{"items":[video]}}
+            with patch.object(sources,"immich",return_value=page):
+                self.assertEqual(bool(sources.candidates(set())),value in (3000,3500,"00:00:03.100",None))
+    def test_duplicate_sources(self):
+        self.assertEqual(sources.paper_id("https://arxiv.org/pdf/2512.12345v2.pdf"),
+                         sources.paper_id("https://arxiv.org/abs/2512.12345?ref=mail"))
+        self.assertEqual(sources.paper_id("https://doi.org/10.0000/AbC"),
+                         sources.paper_id("https://dx.doi.org/10.0000/abc"))
+        self.assertNotEqual(sources.paper_id("https://arxiv.org/abs/2512.12345"),
+                            sources.paper_id("https://arxiv.org/abs/2512.12346"))
     def test_job(self):
         with jobs.db() as c:jobs.enqueue(c,"research","/win demo")
         with patch.object(jobs,"research",return_value=self.example["data"]):
