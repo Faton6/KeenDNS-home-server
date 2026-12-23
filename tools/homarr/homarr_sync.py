@@ -119,7 +119,7 @@ for i in b["items"]:
         assert i["integrationIds"] == [
             x["id"] for x in integrations() if x["kind"] == "ical" and x["name"] == "Студия · План"
         ]
-assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe") for i in b["items"])
+assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel") for i in b["items"])
 os.umask(0o077)
 if sys.argv[1] == "--check":
     print("ACL and preview checked. No board mutation.")
@@ -195,6 +195,32 @@ def add(kind, options, ids, width):
     )["itemId"]
 
 
+def place_bottom(item_id):
+    """Place a newly created item under the existing board without touching other items."""
+    board = home()
+    for layout in board["layouts"]:
+        cols = layout["columnCount"]
+        rows = [
+            next(a for a in i["layouts"] if a["layoutId"] == layout["id"])
+            for i in board["items"]
+            if i["id"] != item_id
+        ]
+        bottom = max([r["yOffset"] + r["height"] for r in rows] or [0])
+        rpc(
+            "board.updateItemLayout",
+            dict(
+                boardId=board["id"],
+                itemId=item_id,
+                layoutId=layout["id"],
+                xOffset=0,
+                yOffset=bottom,
+                width=6 if cols == 12 else 3,
+                height=4,
+            ),
+            True,
+        )
+
+
 def normalized(reqs):
     return {
         k: dict(
@@ -240,16 +266,17 @@ for widget in manifests():
             )
             print("updated", widget["name"])
     item = placed("customApi", did)
-    ids.append(
-        item["id"]
-        if item
-        else add(
+    if item:
+        ids.append(item["id"])
+    else:
+        fresh = add(
             "customApi",
             dict(definitionId=did, configuration={}, configurationVersion=1, refreshInterval=60),
             [],
             5,
         )
-    )
+        ids.append(fresh)
+        place_bottom(fresh)
     result = rpc("widget.customApi.getData", dict(itemId=ids[-1]))
     print(widget["name"], {k: r["status"] for k, r in result["status"].items()})
     assert all(r["ok"] for r in result["status"].values())
@@ -271,46 +298,11 @@ chat = placed("iframe")
 assert chat and chat["options"].get("embedUrl") == "http://192.168.1.100:7576"
 ids.append(chat["id"])
 b = home()
-assert len(ids) == len(b["items"]) and {i["id"] for i in b["items"]} == set(ids)
-assert len(b["layouts"]) == 2
-for layout in b["layouts"]:
-    assert layout["columnCount"] in (12, 3)
-    targets = (
-        [(0, 0, 7, 3), (7, 0, 5, 3), (0, 3, 5, 2), (6, 5, 6, 3), (5, 3, 4, 2), (9, 3, 3, 2), (0, 5, 6, 5)]
-        if layout["columnCount"] == 12
-        else [(0, 0, 3, 3), (0, 3, 3, 3), (0, 6, 3, 2), (0, 17, 3, 3), (0, 8, 3, 2), (0, 10, 3, 2), (0, 12, 3, 5)]
-    )
-
-    def positions():
-        rows = {
-            i["id"]: next(a for a in i["layouts"] if a["layoutId"] == layout["id"]) for i in home()["items"]
-        }
-        return [tuple(rows[i][k] for k in ("xOffset", "yOffset", "width", "height")) for i in ids]
-
-    def move(n, x, y, w, h):
-        rpc(
-            "board.updateItemLayout",
-            dict(
-                boardId=b["id"],
-                itemId=ids[n],
-                layoutId=layout["id"],
-                xOffset=x,
-                yOffset=y,
-                width=w,
-                height=h,
-            ),
-            True,
-        )
-
-    current = positions()
-    base = max([12] + [row[1] + row[3] for row in current])
-    changed = [n for n in range(len(targets)) if current[n] != targets[n]]
-    for n in changed:
-        move(n, 0, base + 2 * n, 3, 2)
-    for n in changed:
-        move(n, *targets[n])
-    assert positions() == targets
-    print(layout["name"], "moved", len(changed))
-b = home()
+item_ids = {i["id"] for i in b["items"]}
+assert set(ids) <= item_ids and len(ids) == 8, "managed widgets changed"
+extras = [i for i in b["items"] if i["id"] not in set(ids)]
+assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel") for i in b["items"])
+print("managed items:", len(ids), "owner extras:", [i["kind"] for i in extras])
+print("layout is owner-managed; positions are not rewritten by sync")
 private()
 pathlib.Path("/etc/homeapp/home-p1.json").write_text(json.dumps(snapshot(), ensure_ascii=False, indent=2))

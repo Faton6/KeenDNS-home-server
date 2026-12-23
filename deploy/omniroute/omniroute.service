@@ -1,0 +1,22 @@
+[Unit]
+Description=OmniRoute AI gateway (local, 127.0.0.1:20128)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=debian
+Group=debian
+WorkingDirectory=/home/debian
+Environment=HOME=/home/debian
+Environment=PATH=/home/debian/.nvm/versions/node/v24.15.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DATA_DIR=/home/debian/.omniroute
+Environment=PORT=20128
+ExecStart=/home/debian/.nvm/versions/node/v24.15.0/bin/node /home/debian/.nvm/versions/node/v24.15.0/lib/node_modules/omniroute/bin/omniroute.mjs --no-open
+Restart=on-failure
+RestartSec=6
+KillMode=mixed
+TimeoutStopSec=25
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

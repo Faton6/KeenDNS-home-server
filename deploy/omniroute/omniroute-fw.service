@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict OmniRoute port to loopback only
+After=docker.service network-online.target
+Before=omniroute.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C INPUT ! -i lo -p tcp --dport 20128 -j DROP 2>/dev/null || iptables -I INPUT ! -i lo -p tcp --dport 20128 -j DROP'
+
+[Install]
+WantedBy=multi-user.target

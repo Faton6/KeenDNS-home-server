@@ -1,3 +1,3 @@
 # Narrow rights for lab-bridge (homeagent user). Install as /etc/sudoers.d/lab-bridge (0440).
-homeagent ALL=(root) NOPASSWD: /usr/bin/systemctl start hermes-gateway.service, /usr/bin/systemctl stop hermes-gateway.service, /usr/bin/systemctl restart hermes-gateway.service
-homeagent ALL=(debian) NOPASSWD: /usr/bin/cat /home/debian/.hermes/gateway_state.json
+homeagent ALL=(root) NOPASSWD: /usr/bin/systemctl start hermes-gateway.service, /usr/bin/systemctl stop hermes-gateway.service, /usr/bin/systemctl restart hermes-gateway.service, /usr/bin/systemctl start omniroute.service, /usr/bin/systemctl stop omniroute.service, /usr/bin/systemctl restart omniroute.service
+homeagent ALL=(debian) NOPASSWD: /usr/bin/cat /home/debian/.hermes/gateway_state.json, /usr/bin/cat /home/debian/.omniroute/.env

@@ -1,6 +1,7 @@
 """Private Homarr v2 widgets. The preview has no action or network call."""
 
 from learning_widget import TEMPLATE as COURSE, REQUESTS as STUDY
+from models_widget import TEMPLATE as MODELS_TEMPLATE, REQUESTS as MODELS_REQUESTS
 
 
 def get(path):
@@ -253,4 +254,5 @@ WIDGETS = [
     ("Студия · Материал и задания", ACTIONS, QUEUE),
     ("Студия · viblearn", COURSE, STUDY),
     ("AI Lab · Hermes", LAB_TEMPLATE, LAB_REQUESTS),
+    ("AI Lab · OmniRoute", MODELS_TEMPLATE, MODELS_REQUESTS),
 ]

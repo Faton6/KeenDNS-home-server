@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Narrow host-operations bridge for the Home app (systemd unit lab-bridge).
 
-Only whitelisted units and fixed actions; stdlib only. Read token for GET,
-control token for POST. Tokens live in /etc/lab-bridge.env (0600).
+Only whitelisted units, fixed actions and fixed adapters; stdlib only. Read
+token for GET, control token for POST. Tokens live in /etc/lab-bridge.env (0600).
 """
 
 import hmac
@@ -11,9 +11,14 @@ import os
 import re
 import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -26,9 +31,23 @@ STATE_DIR = os.getenv("LAB_STATE_DIR", "/var/lib/lab-bridge")
 AUDIT = os.path.join(STATE_DIR, "audit.log")
 
 HERMES_UNIT = "hermes-gateway.service"
+OMNI_UNIT = "omniroute.service"
 GATEWAY_STATE = "/home/debian/.hermes/gateway_state.json"
+OMNI_ENV = "/home/debian/.omniroute/.env"
+OMNI = os.getenv("OMNI_URL", "http://127.0.0.1:20128").rstrip("/")
+
+LOCAL_AI_HOST = os.getenv("LOCAL_AI_HOST", "192.168.1.64")
+LOCAL_AI_MAC = os.getenv("LOCAL_AI_MAC", "").strip()
+LOCAL_AI_TIMEOUT = int(os.getenv("LOCAL_AI_WOL_TIMEOUT", "180") or 180)
+LOCAL_AI_SSH_KEY = os.getenv("LOCAL_AI_SSH_KEY", "/etc/lab-bridge/local-ai/id_ed25519")
+LOCAL_AI_SSH_USER = os.getenv("LOCAL_AI_SSH_USER", "").strip()
+LOCAL_AI_KNOWN_HOSTS = os.getenv("LOCAL_AI_KNOWN_HOSTS", "/etc/lab-bridge/local-ai/known_hosts")
+LOCAL_AI_MODEL_URL = os.getenv("LOCAL_AI_MODEL_URL", "http://192.168.1.64:1234/v1/models").strip()
+LOCAL_AI_ALIAS = os.getenv("LOCAL_AI_MODEL_ALIAS", "").strip()
+
 SERVICES = [
     "hermes-gateway.service",
+    "omniroute.service",
     "homeapp.service",
     "home-service.service",
     "weekbackup-web.service",
@@ -42,6 +61,13 @@ DISK_PATHS = ["/", "/media/debian/service_disk", "/mnt/backup-hdd"]
 
 jobs = {}
 jobs_lock = threading.Lock()
+session_lock = threading.Lock()
+omni_session = {"cookie": None, "expires": 0.0}
+new_key = {"value": None, "expires": 0.0}
+new_key_lock = threading.Lock()
+local_ai = {"polling_until": 0.0, "until": 0.0, "started": 0.0}
+local_ai_lock = threading.Lock()
+
 SECRET = re.compile(
     r"(?i)(bearer\s+)[A-Za-z0-9._\-]+"
     r"|(sk-[A-Za-z0-9_\-]{8,})"
@@ -89,9 +115,16 @@ def uptime_of(pid):
     return f"{seconds // 3600}ч {seconds % 3600 // 60}м"
 
 
-def gateway_state():
-    code, out, _ = run(["sudo", "-n", "-u", "debian", "/usr/bin/cat", GATEWAY_STATE], timeout=5)
+def debian_file(path):
+    code, out, _ = run(["sudo", "-n", "-u", "debian", "/usr/bin/cat", path], timeout=5)
     if code != 0:
+        return None
+    return out
+
+
+def gateway_state():
+    out = debian_file(GATEWAY_STATE)
+    if not out:
         return {}
     try:
         return json.loads(out)
@@ -107,6 +140,9 @@ def audit(entry):
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+# ---------------------------------------------------------------- hermes
 
 
 def hermes_status():
@@ -134,17 +170,17 @@ def hermes_logs(tail):
     return {"lines": lines, "tail": tail}
 
 
-def start_action(action):
+def start_action(unit, action):
     job_id = secrets.token_hex(6)
-    job = {"id": job_id, "action": action, "state": "running", "started": time.time(), "exit": None}
+    job = {"id": job_id, "action": f"{unit}/{action}", "state": "running", "started": time.time(), "exit": None}
     with jobs_lock:
         jobs[job_id] = job
 
     def work():
-        code, out, err = run(["sudo", "-n", "/usr/bin/systemctl", action, HERMES_UNIT], timeout=120)
+        code, out, err = run(["sudo", "-n", "/usr/bin/systemctl", action, unit], timeout=120)
         with jobs_lock:
             job.update(state="done" if code == 0 else "failed", exit=code, finished=time.time())
-        audit({"action": f"hermes/{action}", "job": job_id, "exit": code, "result": "ok" if code == 0 else "failed"})
+        audit({"action": f"{unit}/{action}", "job": job_id, "exit": code, "result": "ok" if code == 0 else "failed"})
         if code != 0:
             job["error"] = sanitize((err or out).strip())[:200] or "systemctl failed"
 
@@ -173,8 +209,263 @@ def disk_status():
     return {"disks": result}
 
 
+# ---------------------------------------------------------------- omniroute
+
+
+def omni_password():
+    out = debian_file(OMNI_ENV)
+    if not out:
+        return ""
+    for line in out.splitlines():
+        if line.startswith("INITIAL_PASSWORD="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def omni_login():
+    password = omni_password()
+    if not password:
+        raise RuntimeError("omniroute password unavailable")
+    body = json.dumps({"password": password}).encode()
+    req = urllib.request.Request(OMNI + "/api/auth/login", data=body,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    response = opener.open(req, timeout=15)
+    cookies = response.headers.get_all("Set-Cookie") or []
+    header = "; ".join(c.split(";")[0] for c in cookies)
+    if "auth_token=" not in header:
+        raise RuntimeError("omniroute login failed")
+    return header
+
+
+def omni_call(method, path, payload=None, timeout=20):
+    """Authenticated management call to OmniRoute; refreshes the session on 401."""
+    with session_lock:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for attempt in (1, 2):
+            if omni_session["cookie"] is None or omni_session["expires"] < time.time():
+                omni_session["cookie"] = omni_login()
+                omni_session["expires"] = time.time() + 600
+            headers = {"Cookie": omni_session["cookie"]}
+            data = None
+            if payload is not None:
+                data = json.dumps(payload).encode()
+                headers["Content-Type"] = "application/json"
+            req = urllib.request.Request(OMNI + path, data=data, headers=headers, method=method)
+            try:
+                response = opener.open(req, timeout=timeout)
+                raw = response.read().decode()
+                return response.status, (json.loads(raw) if raw else None)
+            except urllib.error.HTTPError as error:
+                if error.code == 401 and attempt == 1:
+                    omni_session["cookie"] = None
+                    continue
+                raw = error.read().decode()
+                return error.code, {"error": sanitize(raw)[:300]}
+            except (urllib.error.URLError, OSError, ValueError):
+                return 0, {"error": "omniroute unreachable"}
+
+
+def omni_status():
+    unit = show(OMNI_UNIT)
+    result = {"unit": {**unit, "uptime": uptime_of(unit["pid"])}, "reachable": False}
+    code, health = omni_call("GET", "/api/monitoring/health")
+    if code != 200 or not isinstance(health, dict):
+        return result
+    result["reachable"] = True
+    system = health.get("system") or {}
+    result["version"] = str(system.get("version") or "—")
+    result["health"] = str(health.get("status") or "unknown")
+    result["uptime"] = round(float(system.get("uptime") or 0))
+    code, usage = omni_call("GET", "/api/usage/analytics?range=24h")
+    summary = (usage or {}).get("summary") if isinstance(usage, dict) else {}
+    if isinstance(summary, dict):
+        result["usage"] = {
+            "requests": int(summary.get("totalRequests") or 0),
+            "tokens": int(summary.get("totalTokens") or 0),
+            "cost": float(summary.get("totalCost") or 0),
+            "ok_pct": float(summary.get("successRatePct") or 0),
+            "fallbacks": int(summary.get("fallbackCount") or 0),
+        }
+    code, providers = omni_call("GET", "/api/providers")
+    items = (providers or {}).get("connections") if isinstance(providers, dict) else []
+    result["providers"] = [
+        {
+            "id": p.get("id"),
+            "name": str(p.get("name"))[:40],
+            "provider": p.get("provider"),
+            "active": bool(p.get("isActive")),
+            "test": p.get("testStatus"),
+            "baseUrl": str((p.get("providerSpecificData") or {}).get("baseUrl") or "")[:80],
+        }
+        for p in (items or [])[:20]
+    ]
+    code, combos = omni_call("GET", "/api/combos")
+    items = (combos or {}).get("combos") if isinstance(combos, dict) else []
+    result["combos"] = [
+        {
+            "id": c.get("id"),
+            "name": str(c.get("name"))[:40],
+            "strategy": str(c.get("strategy") or c.get("routingStrategy") or "")[:30],
+            "models": len(c.get("models") or []),
+            "active": bool(c.get("isActive", True)),
+        }
+        for c in (items or [])[:20]
+    ]
+    code, keys = omni_call("GET", "/api/keys")
+    items = (keys or {}).get("keys") if isinstance(keys, dict) else []
+    result["keys"] = [
+        {
+            "id": k.get("id"),
+            "name": str(k.get("name"))[:40],
+            "models": len(k.get("allowedModels") or []),
+            "noLog": bool(k.get("noLog")),
+            "created": str(k.get("createdAt") or "")[:10],
+        }
+        for k in (items or [])[:50]
+    ]
+    return result
+
+
+def omni_errors(limit=20):
+    limit = max(1, min(50, int(limit or 20)))
+    code, logs = omni_call("GET", "/api/logs/console?limit=100")
+    if code != 200 or not isinstance(logs, list):
+        return {"entries": [], "error": "logs unavailable"}
+    entries = [
+        {
+            "time": str(e.get("timestamp") or "")[:19].replace("T", " "),
+            "level": str(e.get("level") or "")[:8],
+            "component": str(e.get("component") or "")[:24],
+            "message": sanitize(str(e.get("message") or ""))[:200],
+        }
+        for e in logs
+        if str(e.get("level") or "").lower() in ("error", "warn", "warning")
+    ]
+    return {"entries": entries[:limit]}
+
+
+# ---------------------------------------------------------------- local AI / WoL
+
+LABELS = {
+    "offline": "Нет связи",
+    "answer": "Получен ответ",
+    "starting": "Запускается",
+    "ssh": "Basalt доступен",
+    "model": "Модель готова",
+    "error": "Ошибка",
+}
+
+
+def tcp_open(port, timeout=1.5):
+    try:
+        with socket.create_connection((LOCAL_AI_HOST, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def ssh_configured():
+    return bool(LOCAL_AI_SSH_USER and os.path.isfile(LOCAL_AI_SSH_KEY) and os.path.isfile(LOCAL_AI_KNOWN_HOSTS))
+
+
+def ssh_ready():
+    if not ssh_configured():
+        return None
+    code, out, err = run([
+        "ssh", "-i", LOCAL_AI_SSH_KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "UserKnownHostsFile=" + LOCAL_AI_KNOWN_HOSTS, "-o", "ConnectTimeout=4",
+        "-o", "ProxyCommand=none", f"{LOCAL_AI_SSH_USER}@{LOCAL_AI_HOST}", "uptime -p",
+    ], timeout=8)
+    return code == 0, sanitize((out or err).strip())[:120]
+
+
+def model_ready():
+    if not LOCAL_AI_MODEL_URL:
+        return None
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        response = opener.open(LOCAL_AI_MODEL_URL, timeout=4)
+        body = json.loads(response.read().decode())
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+    names = [str(m.get("id") or "") for m in (body.get("data") or []) if isinstance(m, dict)]
+    if LOCAL_AI_ALIAS:
+        return LOCAL_AI_ALIAS in names
+    return bool(names)
+
+
+def local_ai_status():
+    now = time.time()
+    with local_ai_lock:
+        polling_until = local_ai["polling_until"]
+    result = {
+        "host": LOCAL_AI_HOST,
+        "wol": {"configured": bool(re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", LOCAL_AI_MAC)),
+                "polling": polling_until > now,
+                "until": int(polling_until) if polling_until > now else 0},
+        "ssh": "not_configured" if not ssh_configured() else "configured",
+        "model": {"url": LOCAL_AI_MODEL_URL, "alias": LOCAL_AI_ALIAS, "ready": False},
+    }
+    if polling_until > now:
+        result.update(state="starting", label=LABELS["starting"], detail=f"ожидание до {int(polling_until - now)} с")
+        return result
+    ping = run(["ping", "-c", "1", "-W", "2", LOCAL_AI_HOST], timeout=5)[0] == 0
+    answered = ping or tcp_open(22) or tcp_open(1234)
+    if not answered:
+        result.update(state="offline", label=LABELS["offline"], detail="ping и порты не отвечают")
+        return result
+    ssh = ssh_ready()
+    if ssh is None:
+        result.update(state="answer", label=LABELS["answer"], detail="SSH не настроен")
+        return result
+    ok, note = ssh
+    result["ssh"] = "ok" if ok else "error"
+    if not ok:
+        result.update(state="answer", label=LABELS["answer"], detail="SSH: " + note[:80])
+        return result
+    model = model_ready()
+    if model is None:
+        result.update(state="ssh", label=LABELS["ssh"], detail="SSH отвечает, модель не настроена")
+        return result
+    if model is True:
+        result["model"]["ready"] = True
+        result.update(state="model", label=LABELS["model"], detail="SSH и модель отвечают")
+        return result
+    result.update(state="ssh", label=LABELS["ssh"], detail="SSH отвечает, модель не загружена")
+    return result
+
+
+def wol_packet(mac):
+    clean = mac.replace(":", "")
+    data = bytes.fromhex("ff" * 6 + clean * 16)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.sendto(data, ("255.255.255.255", 9))
+
+
+def wol_start():
+    now = time.time()
+    with local_ai_lock:
+        if local_ai["polling_until"] > now:
+            return 409, {"error": "wake already running", "until": int(local_ai["polling_until"])}
+        local_ai["polling_until"] = now + LOCAL_AI_TIMEOUT
+        local_ai["until"] = now + LOCAL_AI_TIMEOUT
+    try:
+        wol_packet(LOCAL_AI_MAC)
+    except OSError as error:
+        with local_ai_lock:
+            local_ai["polling_until"] = 0
+        return 500, {"error": "wol send failed: " + type(error).__name__}
+    audit({"action": "wol/local-ai", "result": "sent"})
+    return 202, {"state": "starting", "until": int(now + LOCAL_AI_TIMEOUT), "timeout": LOCAL_AI_TIMEOUT}
+
+
+# ---------------------------------------------------------------- http
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "lab-bridge/1"
+    server_version = "lab-bridge/2"
 
     def log_message(self, *args):
         pass
@@ -220,6 +511,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"profiles": hermes_status()["profiles"]})
         if path == "/hermes/logs":
             return self.reply(200, hermes_logs(query.get("tail", ["100"])[0]))
+        if path == "/omniroute/status":
+            return self.reply(200, omni_status())
+        if path == "/omniroute/errors":
+            return self.reply(200, omni_errors(query.get("limit", ["20"])[0]))
+        if path == "/omniroute/new-key":
+            now = time.time()
+            with new_key_lock:
+                value = new_key["value"] if new_key["expires"] > now else None
+                new_key["value"], new_key["expires"] = None, 0.0
+            return self.reply(200, {"key": value})
+        if path == "/host/local-ai/status":
+            return self.reply(200, local_ai_status())
         if path.startswith("/jobs/"):
             with jobs_lock:
                 job = jobs.get(path[len("/jobs/"):])
@@ -231,11 +534,48 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.check():
             return
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         parts = path.strip("/").split("/")
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if 0 < length <= 4096 else b""
+        try:
+            payload = json.loads(raw.decode()) if raw else {}
+        except ValueError:
+            return self.reply(422, {"error": "invalid body"})
+
         if len(parts) == 2 and parts[0] == "hermes" and parts[1] in ("start", "stop", "restart"):
-            job = start_action(parts[1])
+            job = start_action(HERMES_UNIT, parts[1])
             return self.reply(202, {"job_id": job["id"], "state": job["state"], "action": job["action"]})
+        if len(parts) == 2 and parts[0] == "omniroute" and parts[1] in ("start", "stop", "restart"):
+            job = start_action(OMNI_UNIT, parts[1])
+            return self.reply(202, {"job_id": job["id"], "state": job["state"], "action": job["action"]})
+        if path == "/omniroute/keys":
+            name = str(payload.get("name") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9 _\-]{1,40}", name):
+                return self.reply(422, {"error": "invalid key name"})
+            code, data = omni_call("POST", "/api/keys", {"name": name})
+            audit({"action": "omniroute/key-create", "result": code, "name": name})
+            if code not in (200, 201) or not isinstance(data, dict):
+                return self.reply(502, {"error": "omniroute rejected key creation"})
+            with new_key_lock:
+                new_key["value"] = data.get("key")
+                new_key["expires"] = time.time() + 300
+            return self.reply(201, {"id": data.get("id"), "name": data.get("name")})
+        if len(parts) == 3 and parts[0] == "omniroute" and parts[1] == "keys":
+            key_id = parts[2]
+            if not re.fullmatch(r"[a-f0-9\-]{36}", key_id):
+                return self.reply(422, {"error": "invalid key id"})
+            code, data = omni_call("DELETE", "/api/keys/" + key_id)
+            audit({"action": "omniroute/key-delete", "result": code, "id": key_id})
+            if code != 200:
+                return self.reply(502, {"error": "omniroute rejected key deletion"})
+            return self.reply(200, {"ok": True})
+        if path == "/wol/local-ai":
+            if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", LOCAL_AI_MAC):
+                return self.reply(400, {"error": "MAC не задан"})
+            code, data = wol_start()
+            return self.reply(code, data)
         self.reply(404, {"error": "not found"})
 
 

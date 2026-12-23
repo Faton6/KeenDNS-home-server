@@ -13,6 +13,7 @@ from .studio import authorize, writable
 router = APIRouter(prefix="/lab", dependencies=[Depends(authorize)])
 ACTION = re.compile(r"^(start|stop|restart)$")
 JOB = re.compile(r"^[a-f0-9]{12}$")
+KEY_ID = re.compile(r"^[a-f0-9\-]{36}$")
 
 
 def _bridge(token_name):
@@ -23,41 +24,44 @@ def _bridge(token_name):
     return url, {"Authorization": f"Bearer {token}"}
 
 
-async def _call(method, path, token_name="LAB_TOKEN_READ", params=None):
+async def _call(method, path, token_name="LAB_TOKEN_READ", params=None, body=None):
     url, headers = _bridge(token_name)
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
-            response = await client.request(method, url + path, headers=headers, params=params)
+            response = await client.request(method, url + path, headers=headers, params=params, json=body)
     except httpx.HTTPError:
         raise HTTPException(502, "lab bridge is unreachable") from None
-    if response.status_code == 401:
-        raise HTTPException(502, "lab bridge rejected the configured token")
-    if response.status_code == 404:
-        raise HTTPException(404, "lab bridge has no such operation")
     try:
         data = response.json()
     except ValueError:
         raise HTTPException(502, "lab bridge returned invalid data") from None
+    if response.status_code in (400, 409, 422):
+        detail = data.get("error") if isinstance(data, dict) else None
+        raise HTTPException(response.status_code, str(detail or "rejected")[:160])
+    if response.status_code == 401:
+        raise HTTPException(502, "lab bridge rejected the configured token")
+    if response.status_code == 404:
+        raise HTTPException(404, "lab bridge has no such operation")
     if response.status_code >= 400:
         raise HTTPException(502, "lab bridge rejected the request")
-    return data
+    return data, response.status_code
 
 
 @router.get("/hermes/status")
 async def hermes_status():
-    return await _call("GET", "/hermes/status")
+    return (await _call("GET", "/hermes/status"))[0]
 
 
 @router.get("/hermes/logs")
 async def hermes_logs(tail: int = Query(100, ge=1, le=100)):
-    return await _call("GET", "/hermes/logs", params={"tail": tail})
+    return (await _call("GET", "/hermes/logs", params={"tail": tail}))[0]
 
 
 @router.post("/hermes/{action}", dependencies=[Depends(writable)])
 async def hermes_action(action: str):
     if not ACTION.match(action):
         raise HTTPException(422, "unsupported action")
-    data = await _call("POST", f"/hermes/{action}", "LAB_TOKEN_CONTROL")
+    data, _ = await _call("POST", f"/hermes/{action}", "LAB_TOKEN_CONTROL")
     return JSONResponse(data, status_code=202)
 
 
@@ -65,9 +69,60 @@ async def hermes_action(action: str):
 async def job(job_id: str):
     if not JOB.match(job_id):
         raise HTTPException(422, "invalid job id")
-    return await _call("GET", f"/jobs/{job_id}")
+    return (await _call("GET", f"/jobs/{job_id}"))[0]
 
 
 @router.get("/services")
 async def services():
-    return await _call("GET", "/services/status")
+    return (await _call("GET", "/services/status"))[0]
+
+
+@router.get("/omniroute/status")
+async def omniroute_status():
+    return (await _call("GET", "/omniroute/status"))[0]
+
+
+@router.get("/omniroute/errors")
+async def omniroute_errors(limit: int = Query(20, ge=1, le=50)):
+    return (await _call("GET", "/omniroute/errors", params={"limit": limit}))[0]
+
+
+@router.post("/omniroute/keys", dependencies=[Depends(writable)])
+async def omniroute_key_create(body: dict):
+    name = body.get("name") if isinstance(body, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9 _\-]{1,40}", name.strip()):
+        raise HTTPException(422, "invalid key name")
+    data, code = await _call("POST", "/omniroute/keys", "LAB_TOKEN_CONTROL", body={"name": name.strip()})
+    return JSONResponse(data, status_code=201)
+
+
+@router.post("/omniroute/keys/{key_id}/revoke", dependencies=[Depends(writable)])
+async def omniroute_key_revoke(key_id: str):
+    if not KEY_ID.match(key_id):
+        raise HTTPException(422, "invalid key id")
+    data, _ = await _call("POST", f"/omniroute/keys/{key_id}", "LAB_TOKEN_CONTROL")
+    return data
+
+
+@router.get("/omniroute/new-key")
+async def omniroute_new_key():
+    return (await _call("GET", "/omniroute/new-key"))[0]
+
+
+@router.post("/omniroute/{action}", dependencies=[Depends(writable)])
+async def omniroute_action(action: str):
+    if not ACTION.match(action):
+        raise HTTPException(422, "unsupported action")
+    data, _ = await _call("POST", f"/omniroute/{action}", "LAB_TOKEN_CONTROL")
+    return JSONResponse(data, status_code=202)
+
+
+@router.get("/local-ai/status")
+async def local_ai_status():
+    return (await _call("GET", "/host/local-ai/status"))[0]
+
+
+@router.post("/local-ai/wol", dependencies=[Depends(writable)])
+async def local_ai_wol():
+    data, _ = await _call("POST", "/wol/local-ai", "LAB_TOKEN_CONTROL")
+    return JSONResponse(data, status_code=202)
