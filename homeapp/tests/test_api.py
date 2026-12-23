@@ -1,61 +1,117 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app import studio
 from app.main import app
 
-client = TestClient(app)
 
-
-def test_health():
-    assert client.get("/health").json() == {"ok": True}
-
-
-def test_studio_state_without_configuration_is_unavailable():
-    assert client.get("/studio/state").status_code == 503
-
-
-def test_post_action_rejects_unknown_post(monkeypatch):
-    async def fake_state(url, headers):
-        return {"posts": []}
-
-    monkeypatch.setattr(studio, "_hub_get_state", fake_state)
-    monkeypatch.setenv("STUDIO_INTERNAL_URL", "http://hub")
-    monkeypatch.setenv("STUDIO_SERVICE_TOKEN", "t" * 40)
-    response = client.post("/studio/posts/1/action", json={"action": "reject", "rev": 1})
-    assert response.status_code == 404
-
-
-def test_post_action_rejects_stale_revision(monkeypatch):
-    async def fake_state(url, headers):
-        return {"posts": [{"id": 1, "rev": 2, "kind": "research", "data": {}}]}
-
-    monkeypatch.setattr(studio, "_hub_get_state", fake_state)
-    monkeypatch.setenv("STUDIO_INTERNAL_URL", "http://hub")
-    monkeypatch.setenv("STUDIO_SERVICE_TOKEN", "t" * 40)
-    response = client.post("/studio/posts/1/action", json={"action": "reject", "rev": 1})
-    assert response.status_code == 409
-
-
-def test_approve_builds_copy_and_targets(monkeypatch):
+@pytest.fixture
+def ctx(monkeypatch, tmp_path):
+    for k, v in {
+        "STUDIO_INTERNAL_URL": "http://hub",
+        "STUDIO_SERVICE_TOKEN": "s" * 40,
+        "HOMEAPP_WIDGET_TOKEN": "w" * 40,
+        "HOMEAPP_OWNER_WRITES": "1",
+        "IDEA_DATABASE": str(tmp_path / "ideas.sqlite"),
+    }.items():
+        monkeypatch.setenv(k, v)
     calls = []
+    data = dict(
+        zone="UTC",
+        research=[1, 10],
+        media=[0, 12],
+        links=["sensitive"],
+        integrations={"Immich": True, "Hermes Gateway": True},
+        channels={"tg": "sensitive"},
+        posts=[
+            dict(id=1, rev=3, kind="research", state="review", data=dict(tg="a", x="b", li="c")),
+            dict(id=2, rev=1, kind="media", state="review", data=dict(ig="d", files=["sensitive"])),
+        ],
+        jobs=[dict(id=7, status="done", kind="media", note="sensitive")],
+    )
 
-    async def fake_state(url, headers):
-        return {
-            "posts": [
-                {"id": 7, "rev": 3, "kind": "research", "data": {"tg": "a", "x": "b", "li": "c"}}
-            ]
-        }
-
-    async def fake_action(url, headers, body):
+    async def fake(url, headers, path, body=None):
+        if path == "/state":
+            return data
+        assert path == "/action"
         calls.append(body)
         return {"ok": True}
 
-    monkeypatch.setattr(studio, "_hub_get_state", fake_state)
-    monkeypatch.setattr(studio, "_hub_post_action", fake_action)
-    monkeypatch.setenv("STUDIO_INTERNAL_URL", "http://hub")
-    monkeypatch.setenv("STUDIO_SERVICE_TOKEN", "t" * 40)
-    response = client.post("/studio/posts/7/action", json={"action": "approve", "rev": 3})
-    assert response.status_code == 200
-    assert calls[0]["copy"] == {"tg": "a", "x": "b", "li": "c"}
-    assert calls[0]["targets"] == ["tg", "x", "li"]
-    assert calls[0]["id"] == 7 and calls[0]["rev"] == 3
+    monkeypatch.setattr(studio, "_hub_request", fake)
+    return TestClient(app, headers={"Authorization": "Bearer " + "w" * 40}), data, calls
+
+
+def test_access(ctx, monkeypatch):
+    client, _, calls = ctx
+    guest = TestClient(app)
+    assert guest.get("/health").json() == {"ok": True}
+    for path in ("/studio/state", "/studio/ideas", "/studio/courses"):
+        assert guest.get(path).status_code == 401
+        assert guest.get(path, headers={"Authorization": "Bearer " + "s" * 40}).status_code == 401
+    assert "sensitive" not in client.get("/studio/state").text
+    monkeypatch.delenv("HOMEAPP_OWNER_WRITES")
+    assert client.post("/studio/posts/1/action", json=dict(rev=3, action="reject")).status_code == 403
+    monkeypatch.delenv("HOMEAPP_WIDGET_TOKEN")
+    assert client.get("/studio/state").status_code == 503
+    assert not calls
+
+
+def test_forbid_relay_and_schedule(ctx):
+    client, _, calls = ctx
+    assert client.post("/studio/action", json={"action": "approve"}).status_code == 404
+    for extra in (
+        dict(action="approve"),
+        dict(action="settings"),
+        dict(action="resolve"),
+        dict(action="reject", targets=["tg"]),
+        dict(action="cancel", rev=True),
+    ):
+        assert client.post("/studio/posts/1/action", json={"rev": 3, **extra}).status_code == 422
+    assert client.post("/studio/posts/1/action", json=dict(rev=3, action="restore")).status_code == 409
+    assert client.post("/studio/posts/5/action", json=dict(rev=1, action="reject")).status_code == 404
+    assert client.post("/studio/posts/1/action", json=dict(rev=1, action="reject")).status_code == 409
+    assert calls == []
+
+
+def test_save_preserves_channel_and_files(ctx):
+    c, _, calls = ctx
+    for params in (
+        {"text": "  "},
+        {"text": "z" * 281},
+        {"channel": "ig"},
+        {"files": []},
+        {"action": "approve"},
+    ):
+        assert (
+            c.post(
+                "/studio/posts/1/save", json={"rev": 3, "channel": "x", "text": "v", **params}
+            ).status_code
+            >= 400
+        )
+    assert not calls
+    assert c.post("/studio/posts/1/save", json=dict(rev=3, channel="x", text=" v ")).is_success
+    assert calls.pop() == dict(id=1, rev=3, action="save", copy=dict(tg="a", x="v", li="c"))
+    assert c.post("/studio/posts/2/save", json=dict(rev=1, channel="ig", text="caption")).is_success
+    assert calls.pop() == dict(id=2, rev=1, action="save", copy=dict(ig="caption"), files=["sensitive"])
+
+
+def test_jobs(ctx):
+    c, s, calls = ctx
+    for kind in ("paper", "win", "project"):
+        assert c.post("/studio/generate", json=dict(kind=kind, note="topic")).is_success
+        assert calls.pop() == dict(action="generate", kind="research", note=f"/{kind} topic")
+    assert c.post("/studio/retry", json=dict(id=7)).status_code == 409
+    s["integrations"] = {}
+    assert c.post("/studio/generate", json=dict(kind="paper", note="")).status_code == 409
+    assert not calls
+
+
+def test_ideas(ctx):
+    c, _, calls = ctx
+    for note in ("Some  Idea", "some idea"):
+        assert c.post("/studio/ideas", json=dict(kind="project", note=note)).is_success
+    rows = c.get("/studio/ideas").json()["ideas"]
+    assert len(rows) == 1 and not rows[0]["archived"]
+    assert c.post("/studio/ideas/1/archive").is_success
+    assert c.get("/studio/ideas").json()["ideas"][0]["archived"] == 1
+    assert not calls

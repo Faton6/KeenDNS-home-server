@@ -1,0 +1,101 @@
+{
+  "$schema": "homarr-custom-widget-v2",
+  "name": "Студия · Контур",
+  "description": "Студия · Контур",
+  "sources": {
+    "default": {
+      "name": "home-api",
+      "baseUrl": "http://api:8080",
+      "auth": "bearer"
+    }
+  },
+  "requests": {
+    "state": {
+      "path": "/studio/state",
+      "permission": "full",
+      "cacheSeconds": 0
+    },
+    "more": {
+      "path": "/studio/state",
+      "permission": "full",
+      "cacheSeconds": 0,
+      "trigger": "manual",
+      "query": {
+        "page": {
+          "$param": "page"
+        }
+      }
+    },
+    "save": {
+      "kind": "action",
+      "path": "/studio/posts/{param:id}/save",
+      "permission": "full",
+      "method": "POST",
+      "confirmation": "Сохранить текст этого канала без публикации?",
+      "invalidates": [
+        "state"
+      ],
+      "body": {
+        "rev": {
+          "$param": "rev"
+        },
+        "channel": {
+          "$param": "channel"
+        },
+        "text": {
+          "$param": "text"
+        }
+      }
+    },
+    "reject": {
+      "kind": "action",
+      "path": "/studio/posts/{param:id}/action",
+      "permission": "full",
+      "method": "POST",
+      "confirmation": "Перенести в архив?",
+      "invalidates": [
+        "state"
+      ],
+      "body": {
+        "rev": {
+          "$param": "rev"
+        },
+        "action": "reject"
+      }
+    },
+    "restore": {
+      "kind": "action",
+      "path": "/studio/posts/{param:id}/action",
+      "permission": "full",
+      "method": "POST",
+      "confirmation": "Вернуть на проверку?",
+      "invalidates": [
+        "state"
+      ],
+      "body": {
+        "rev": {
+          "$param": "rev"
+        },
+        "action": "restore"
+      }
+    },
+    "cancel": {
+      "kind": "action",
+      "path": "/studio/posts/{param:id}/action",
+      "permission": "full",
+      "method": "POST",
+      "confirmation": "Снять с отправки и вернуть на проверку?",
+      "invalidates": [
+        "state"
+      ],
+      "body": {
+        "rev": {
+          "$param": "rev"
+        },
+        "action": "cancel"
+      }
+    }
+  },
+  "options": {},
+  "template": "<Stack h=\"100%\" gap={6} p={4} style={{minWidth:0}}>\n  <Group justify=\"space-between\" gap={6} wrap=\"nowrap\">\n    <Text fw={700} size=\"md\">Студия</Text>\n    <SegmentedControl bind=\"section\" size=\"xs\" defaultValue=\"research\"\n      data={[{value:\"research\",label:\"Исследования\"},{value:\"media\",label:\"Instagram\"},{value:\"archive\",label:\"Архив\"}]}/>\n    <RefreshButton />\n  </Group>\n  {!status.state?.ok ? <Text size=\"sm\">{status.state?.loading ? \"Загрузка…\" : \"Студия недоступна\"}</Text> :\n  <ScrollArea style={{flex:1,minHeight:0}} type=\"auto\">\n    {data.state.pages > 1 ? <Group gap={6}><Text size=\"xs\">Поиск на странице</Text><Pagination size=\"xs\" bind=\"page\" defaultValue={1} total={data.state.pages}/></Group> : null}\n    {(inputs.page ?? 1) === 1 ? [data.state].map(book => \n<Stack gap={6}>\n  <Group gap={6} wrap=\"nowrap\">\n    <Select size=\"xs\" bind=\"statusFilter\" defaultValue=\"all\" w={142} allowDeselect={false}\n      data={[{value:\"all\",label:\"Все статусы\"},{value:\"review\",label:\"На проверке\"},{value:\"scheduled\",label:\"Запланировано\"},{value:\"unknown\",label:\"Нужна сверка\"},{value:\"posted\",label:\"Опубликовано\"},{value:\"rejected\",label:\"Отклонено\"},{value:\"test\",label:\"Репетиция\"},{value:\"exported\",label:\"Экспортировано\"}]}/>\n    <TextInput size=\"xs\" bind=\"q\" style={{flex:1}} placeholder=\"Найти материал\"/>\n  </Group>\n  {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).length === 0 ? <Text size=\"sm\" c=\"dimmed\">{inputs.q || (inputs.statusFilter && inputs.statusFilter !== \"all\") ? \"Совпадений нет. Измените запрос или статус.\" : inputs.section === \"media\" ? \"Нет активных подборок. Запросите фото и видео в разделе идей.\" : \"В этом разделе пока нет материалов.\"}</Text> :\n    <Stack gap={6}>\n      {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).length > 1 ? <Select bind=\"post\" size=\"sm\" placeholder=\"Выберите материал\" data={book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).map(p => ({value:p.key,label:p.title}))} /> : null}\n      {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).filter(p => p.key === (book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).find(f => f.key === inputs.post)?.key ?? book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase()))[0]?.key)).map(p =>\n        <Stack gap={6} key={p.key}>\n          <Group gap=\"xs\" wrap=\"nowrap\"><Text fw={700} size=\"md\" style={{flex:1}}>{p.title}</Text><Badge variant=\"light\">{p.label}</Badge></Group>\n          {p.count ? <Text size=\"xs\">Вложений · {p.count}</Text> : null}\n          {p.due ? <Text size=\"xs\">В плане · {Date.toLocaleString(p.due * 1000,\"ru-RU\",\"UTC\")} UTC</Text> : null}\n          <Group gap={4} justify=\"space-between\">\n            {p.kind === \"research\" ? <SegmentedControl bind=\"channel\" size=\"xs\" defaultValue=\"tg\" data={p.variants.map(v => ({value:v.id,label:v.label}))}/> : <Badge>Instagram</Badge>}\n            <Text size=\"xs\" c=\"dimmed\">№{p.id} · Версия {p.rev}</Text>\n          </Group>\n          {p.variants.filter(v => v.id === (p.kind === \"media\" ? \"ig\" : (inputs.channel ?? \"tg\"))).map(v =>\n            <Stack gap={5} key={v.id}>\n              <Group justify=\"space-between\" gap={4}>\n                <SegmentedControl size=\"xs\" bind=\"mode\" defaultValue=\"preview\"\n                 data={p.state === \"review\" && data.state.writes ? [{value:\"preview\",label:\"Просмотр\"},{value:\"edit\",label:\"Правка\"},{value:\"check\",label:\"Проверка\"}] : [{value:\"preview\",label:\"Просмотр\"},{value:\"check\",label:\"Проверка\"}]}/>\n                <Text size=\"xs\" c=\"dimmed\">Без отправки</Text>\n              </Group>\n              {inputs.mode === \"check\" ? <Stack gap={4}>\n                <Text size=\"sm\" fw={600}>Перед выпуском</Text><Text size=\"sm\">{p.check || \"Уточните факты и право на публикацию.\"}</Text>\n                {p.source ? <Text size=\"xs\" c=\"blue\">{p.source}</Text> : null}\n                {p.next ? <Text size=\"sm\">Дальше · {p.next}</Text> : null}\n              </Stack> : inputs.mode === \"edit\" && p.state === \"review\" && data.state.writes ?\n                <Stack gap={4}>\n                  <Textarea bind=\"draft\" resetKey={p.key + v.id} defaultValue={v.text} minRows={4} maxRows={9} autosize size=\"sm\"/>\n                  <Group gap={8}>\n                    <ActionButton requestId=\"save\" params={{id:p.id,rev:p.rev,channel:v.id,text:inputs.draft ?? v.text}}\n                      size=\"xs\" disabled={!(inputs.draft ?? v.text).trim() || (inputs.draft ?? v.text).length > v.limit}\n                      errorMessage=\"Не сохранено. Проверьте версию и длину текста.\" successMessage=\"Черновик сохранён\">Сохранить</ActionButton>\n                    <Text size=\"xs\">{(inputs.draft ?? v.text).length} / {v.limit} · ориентир {v.target}</Text>\n                  </Group>\n                  <Text size=\"xs\" c=\"dimmed\">Перед сменой канала или материала сохраните изменения.</Text>\n                </Stack> :\n                <Text size=\"sm\" style={{whiteSpace:\"pre-wrap\",overflowWrap:\"anywhere\"}}>{v.text}</Text>}\n            </Stack>)}\n          {data.state.writes ? <Group gap=\"xs\">\n            {p.state === \"review\" ? <ActionButton requestId=\"reject\" params={{id:p.id,rev:p.rev}} size=\"xs\" variant=\"subtle\" color=\"orange\">В архив</ActionButton> : null}\n            {p.state === \"rejected\" ? <ActionButton requestId=\"restore\" params={{id:p.id,rev:p.rev}} size=\"xs\">Вернуть на проверку</ActionButton> : null}\n            {p.state === \"scheduled\" ? <ActionButton requestId=\"cancel\" params={{id:p.id,rev:p.rev}} size=\"xs\">Снять с отправки</ActionButton> : null}\n          </Group> : null}\n        </Stack>)}\n    </Stack>}\n</Stack>\n) :\n      <SubFetch requestId=\"more\" trigger=\"manual\" triggerContent={<Text>Открыть страницу {inputs.page}</Text>} triggerAriaLabel=\"Открыть страницу\" params={{page:inputs.page}}>{book => \n<Stack gap={6}>\n  <Group gap={6} wrap=\"nowrap\">\n    <Select size=\"xs\" bind=\"statusFilter\" defaultValue=\"all\" w={142} allowDeselect={false}\n      data={[{value:\"all\",label:\"Все статусы\"},{value:\"review\",label:\"На проверке\"},{value:\"scheduled\",label:\"Запланировано\"},{value:\"unknown\",label:\"Нужна сверка\"},{value:\"posted\",label:\"Опубликовано\"},{value:\"rejected\",label:\"Отклонено\"},{value:\"test\",label:\"Репетиция\"},{value:\"exported\",label:\"Экспортировано\"}]}/>\n    <TextInput size=\"xs\" bind=\"q\" style={{flex:1}} placeholder=\"Найти материал\"/>\n  </Group>\n  {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).length === 0 ? <Text size=\"sm\" c=\"dimmed\">{inputs.q || (inputs.statusFilter && inputs.statusFilter !== \"all\") ? \"Совпадений нет. Измените запрос или статус.\" : inputs.section === \"media\" ? \"Нет активных подборок. Запросите фото и видео в разделе идей.\" : \"В этом разделе пока нет материалов.\"}</Text> :\n    <Stack gap={6}>\n      {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).length > 1 ? <Select bind=\"post\" size=\"sm\" placeholder=\"Выберите материал\" data={book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).map(p => ({value:p.key,label:p.title}))} /> : null}\n      {book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).filter(p => p.key === (book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase())).find(f => f.key === inputs.post)?.key ?? book.posts.filter(p => p.section === (inputs.section ?? \"research\") &&\n (inputs.statusFilter === \"all\" || !inputs.statusFilter || p.state === inputs.statusFilter) &&\n (p.title + \" \" + p.source + \" \" + p.check + \" \" + p.variants.map(v => v.text).join(\" \")).toLowerCase().includes((inputs.q ?? \"\").toLowerCase()))[0]?.key)).map(p =>\n        <Stack gap={6} key={p.key}>\n          <Group gap=\"xs\" wrap=\"nowrap\"><Text fw={700} size=\"md\" style={{flex:1}}>{p.title}</Text><Badge variant=\"light\">{p.label}</Badge></Group>\n          {p.count ? <Text size=\"xs\">Вложений · {p.count}</Text> : null}\n          {p.due ? <Text size=\"xs\">В плане · {Date.toLocaleString(p.due * 1000,\"ru-RU\",\"UTC\")} UTC</Text> : null}\n          <Group gap={4} justify=\"space-between\">\n            {p.kind === \"research\" ? <SegmentedControl bind=\"channel\" size=\"xs\" defaultValue=\"tg\" data={p.variants.map(v => ({value:v.id,label:v.label}))}/> : <Badge>Instagram</Badge>}\n            <Text size=\"xs\" c=\"dimmed\">№{p.id} · Версия {p.rev}</Text>\n          </Group>\n          {p.variants.filter(v => v.id === (p.kind === \"media\" ? \"ig\" : (inputs.channel ?? \"tg\"))).map(v =>\n            <Stack gap={5} key={v.id}>\n              <Group justify=\"space-between\" gap={4}>\n                <SegmentedControl size=\"xs\" bind=\"mode\" defaultValue=\"preview\"\n                 data={p.state === \"review\" && data.state.writes ? [{value:\"preview\",label:\"Просмотр\"},{value:\"edit\",label:\"Правка\"},{value:\"check\",label:\"Проверка\"}] : [{value:\"preview\",label:\"Просмотр\"},{value:\"check\",label:\"Проверка\"}]}/>\n                <Text size=\"xs\" c=\"dimmed\">Без отправки</Text>\n              </Group>\n              {inputs.mode === \"check\" ? <Stack gap={4}>\n                <Text size=\"sm\" fw={600}>Перед выпуском</Text><Text size=\"sm\">{p.check || \"Уточните факты и право на публикацию.\"}</Text>\n                {p.source ? <Text size=\"xs\" c=\"blue\">{p.source}</Text> : null}\n                {p.next ? <Text size=\"sm\">Дальше · {p.next}</Text> : null}\n              </Stack> : inputs.mode === \"edit\" && p.state === \"review\" && data.state.writes ?\n                <Stack gap={4}>\n                  <Textarea bind=\"draft\" resetKey={p.key + v.id} defaultValue={v.text} minRows={4} maxRows={9} autosize size=\"sm\"/>\n                  <Group gap={8}>\n                    <ActionButton requestId=\"save\" params={{id:p.id,rev:p.rev,channel:v.id,text:inputs.draft ?? v.text}}\n                      size=\"xs\" disabled={!(inputs.draft ?? v.text).trim() || (inputs.draft ?? v.text).length > v.limit}\n                      errorMessage=\"Не сохранено. Проверьте версию и длину текста.\" successMessage=\"Черновик сохранён\">Сохранить</ActionButton>\n                    <Text size=\"xs\">{(inputs.draft ?? v.text).length} / {v.limit} · ориентир {v.target}</Text>\n                  </Group>\n                  <Text size=\"xs\" c=\"dimmed\">Перед сменой канала или материала сохраните изменения.</Text>\n                </Stack> :\n                <Text size=\"sm\" style={{whiteSpace:\"pre-wrap\",overflowWrap:\"anywhere\"}}>{v.text}</Text>}\n            </Stack>)}\n          {data.state.writes ? <Group gap=\"xs\">\n            {p.state === \"review\" ? <ActionButton requestId=\"reject\" params={{id:p.id,rev:p.rev}} size=\"xs\" variant=\"subtle\" color=\"orange\">В архив</ActionButton> : null}\n            {p.state === \"rejected\" ? <ActionButton requestId=\"restore\" params={{id:p.id,rev:p.rev}} size=\"xs\">Вернуть на проверку</ActionButton> : null}\n            {p.state === \"scheduled\" ? <ActionButton requestId=\"cancel\" params={{id:p.id,rev:p.rev}} size=\"xs\">Снять с отправки</ActionButton> : null}\n          </Group> : null}\n        </Stack>)}\n    </Stack>}\n</Stack>\n}</SubFetch>}\n  </ScrollArea>}\n</Stack>"
+}

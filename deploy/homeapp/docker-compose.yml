@@ -17,6 +17,23 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  api:
+    image: homeapp/api:1
+    container_name: home-api
+    restart: unless-stopped
+    env_file:
+      - /etc/homeapp/api.env
+    networks:
+      - homeapp
+    expose:
+      - "8080"
+    volumes:
+      - /var/lib/homeapp/ideas:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
 networks:
   homeapp:
     name: homeapp

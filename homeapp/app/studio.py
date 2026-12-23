@@ -1,98 +1,261 @@
+"""Single-owner adapter. Homarr checks the board ACL, this service authenticates Homarr."""
+
+import hmac
+import os
+from typing import Literal
+
 import httpx
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from .config import get_config
 
-router = APIRouter(prefix="/studio")
+
+def authorize(authorization: str = Header(default="")):
+    secret = os.getenv("HOMEAPP_WIDGET_TOKEN", "")
+    if len(secret) < 32 or secret in (get_config().studio_token, os.getenv("HOMEAPP_CALENDAR_TOKEN")):
+        raise HTTPException(503, "widget authentication not configured")
+    if not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401, "unauthorized")
 
 
-class PostAction(BaseModel):
-    action: str
-    rev: int
+def writable():
+    if os.getenv("HOMEAPP_OWNER_WRITES") != "1":
+        raise HTTPException(403, "read-only")
+
+
+router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
+LABELS = {"tg": "Telegram · RU", "x": "X · EN", "li": "LinkedIn · EN", "ig": "Instagram"}
+LIMITS = {"tg": 4096, "x": 280, "li": 3000, "ig": 2200}
+TARGET = {"tg": 1700, "x": 230, "li": 1100, "ig": 2200}
+STATES = {
+    "review": "На проверке",
+    "scheduled": "Запланировано",
+    "sending": "Отправка",
+    "test": "Репетиция",
+    "posted": "Опубликовано",
+    "rejected": "Отклонено",
+    "unknown": "Нужна сверка",
+    "checked": "Проверено",
+    "exported": "Экспортировано",
+}
+ACTIVE = {"review", "scheduled", "sending", "unknown"}
+KINDS = {"research": "Исследования", "media": "Instagram"}
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class Transition(Strict):
+    action: Literal["reject", "restore", "cancel"]
+    rev: int = Field(ge=1)
+
+
+class Edit(Strict):
+    rev: int = Field(ge=1)
+    channel: Literal["tg", "li", "x", "ig"]
+    text: str = Field(min_length=1, max_length=4096)
+
+
+class Generate(Strict):
+    kind: Literal["paper", "project", "win", "media"]
+    note: str = Field(max_length=1800)
+
+
+class Retry(Strict):
+    id: int = Field(ge=1)
 
 
 def _hub_client() -> tuple[str, dict[str, str]]:
     config = get_config()
-    if not config.studio_url or not config.studio_token:
-        raise HTTPException(status_code=503, detail="studio hub is not configured")
+    if not config.studio_url or len(config.studio_token or "") < 32:
+        raise HTTPException(503, "studio hub is not configured")
     return config.studio_url.rstrip("/"), {"Authorization": f"Bearer {config.studio_token}"}
 
 
-async def _hub_get_state(url: str, headers: dict[str, str]) -> dict:
+async def _hub_request(url, headers, path, body=None):
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(f"{url}/state", headers=headers)
-    except httpx.HTTPError as error:
-        raise HTTPException(status_code=502, detail="studio hub is unreachable") from error
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="studio hub returned an error")
-    return response.json()
-
-
-async def _hub_post_action(url: str, headers: dict[str, str], body: dict) -> dict:
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.post(
-                f"{url}/action",
-                json=body,
-                headers={**headers, "X-Home": "1"},
+        async with httpx.AsyncClient(timeout=12, trust_env=False) as client:
+            response = (
+                await client.get(url + path, headers=headers)
+                if body is None
+                else await client.post(url + path, json=body, headers={**headers, "X-Home": "1"})
             )
-    except httpx.HTTPError as error:
-        raise HTTPException(status_code=502, detail="studio hub is unreachable") from error
-    if response.status_code == 400:
-        raise HTTPException(status_code=400, detail="studio hub rejected the action")
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="studio hub rejected the action")
-    return response.json()
+        if response.status_code == 400:
+            raise HTTPException(409, "refresh and check the current state")
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict) or result.get("error"):
+            raise HTTPException(502, "invalid response")
+        return result
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "studio hub unavailable") from None
+
+
+async def _hub_get_state(url, headers):
+    return await _hub_request(url, headers, "/state")
+
+
+async def state():
+    return await _hub_get_state(*_hub_client())
+
+
+async def send(body):
+    result = await _hub_request(*_hub_client(), "/action", body)
+    if result.get("ok") is not True:
+        raise HTTPException(502, "studio did not confirm")
+    return {"ok": True}
+
+
+def channels(post):
+    return {"media": ("ig",), "research": ("tg", "x", "li")}[post["kind"]]
+
+
+def card(post):
+    d = post["data"]
+    active = post["state"] in ACTIVE
+    return dict(
+        id=post["id"],
+        rev=post["rev"],
+        key=f"{post['id']}-{post['rev']}",
+        title=str(d.get("title", ""))[:180],
+        state=post["state"],
+        label=STATES.get(post["state"], "Нужна сверка"),
+        kind=post["kind"],
+        section=post["kind"] if active else "archive",
+        kindLabel=KINDS[post["kind"]],
+        due=post.get("due"),
+        count=len(d.get("files", [])),
+        **{k: str(d.get(k) or "")[:n] for k, n in (("source", 512), ("check", 1400), ("next", 1200))},
+        variants=[
+            dict(
+                id=k,
+                label=LABELS[k],
+                text=str(d.get(k, ""))[: LIMITS[k]],
+                target=TARGET[k],
+                limit=LIMITS[k],
+            )
+            for k in channels(post)
+        ],
+    )
+
+
+def job_card(j):
+    status = j["status"]
+    labels = {"done": "Готово", "queued": "В очереди", "running": "В работе"}
+    # Do not expose private input notes, raw exceptions or arbitrary upstream strings.
+    problem = next(
+        (
+            s
+            for s in (
+                "Нет новых подходящих кадров",
+                "Проверьте Hermes и источник",
+                "Проверьте Immich и ключ",
+                "Сбой обработки медиа",
+                "Прервано при перезапуске",
+            )
+            if status.startswith(s)
+        ),
+        "Ошибка задания",
+    )
+    return dict(
+        id=j["id"],
+        kind=j["kind"],
+        label=KINDS[j["kind"]],
+        status=labels.get(status, problem),
+        retry=status not in labels,
+    )
+
+
+def schedule(slot):
+    day, hour = slot
+    return "Выключено" if not day else f"{['','Пн','Вт','Ср','Чт','Пт','Сб','Вс'][day]} · {hour:02d}:00"
 
 
 @router.get("/state")
-async def studio_state() -> object:
-    url, headers = _hub_client()
-    return await _hub_get_state(url, headers)
+async def studio_state(page: int = Query(1, ge=1)):
+    s = await state()
+    posts = [p for p in s["posts"] if p["kind"] in KINDS]
+    jobs = [job_card(j) for j in s["jobs"] if j["kind"] in KINDS]
+    flags = s.get("integrations", {})
+    return dict(
+        posts=[card(p) for p in posts[12 * (page - 1) : 12 * page]],
+        pages=max(1, (len(posts) + 11) // 12),
+        jobs=jobs,
+        zone=s["zone"],
+        research=schedule(s["research"]),
+        media=schedule(s["media"]),
+        integrations=[
+            dict(name=k, ready=bool(flags.get(k)))
+            for k in ("Hermes Gateway", "DeepSeek", "Immich", "Ollama", "Уведомления Telegram")
+        ],
+        hermes=bool(flags.get("Hermes Gateway")),
+        immich=bool(flags.get("Immich")),
+        writes=os.getenv("HOMEAPP_OWNER_WRITES") == "1",
+    )
 
 
-@router.post("/action")
-async def studio_action(request: Request) -> object:
-    url, headers = _hub_client()
-    body = await request.body()
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.post(
-                f"{url}/action",
-                content=body,
-                headers={**headers, "Content-Type": "application/json", "X-Home": "1"},
-            )
-    except httpx.HTTPError as error:
-        raise HTTPException(status_code=502, detail="studio hub is unreachable") from error
-    if response.status_code == 400:
-        raise HTTPException(status_code=400, detail="studio hub rejected the action")
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="studio hub rejected the action")
-    return response.json()
+async def current(post_id, rev):
+    p = next((p for p in (await state())["posts"] if p["id"] == post_id and p["kind"] in KINDS), None)
+    if not p:
+        raise HTTPException(404, "post not found")
+    if p["rev"] != rev:
+        raise HTTPException(409, "post changed")
+    return p
 
 
-@router.post("/posts/{post_id}/action")
-async def studio_post_action(post_id: int, payload: PostAction) -> object:
-    if payload.action not in ("approve", "reject", "restore", "exported", "cancel", "resolve"):
-        raise HTTPException(status_code=422, detail="unsupported action")
-    url, headers = _hub_client()
-    state = await _hub_get_state(url, headers)
-    post = next((item for item in state.get("posts", []) if item.get("id") == post_id), None)
-    if post is None:
-        raise HTTPException(status_code=404, detail="post not found")
-    if post.get("rev") != payload.rev:
-        raise HTTPException(status_code=409, detail="post was changed, reload the widget")
-    body: dict = {"id": post_id, "rev": payload.rev, "action": payload.action}
-    if payload.action == "approve":
-        data = post.get("data") or {}
-        if post.get("kind") == "media":
-            body["copy"] = {"ig": data.get("ig", "")}
-            body["files"] = data.get("files", [])
-            body["targets"] = ["ig"]
-        else:
-            copy = {key: data.get(key, "") for key in ("tg", "x", "li")}
-            body["copy"] = copy
-            body["targets"] = list(copy)
-    return await _hub_post_action(url, headers, body)
+@router.post("/posts/{post_id}/action", dependencies=[Depends(writable)])
+async def transition(post_id: int, payload: Transition):
+    p = await current(post_id, payload.rev)
+    if p["state"] != {"reject": "review", "restore": "rejected", "cancel": "scheduled"}[payload.action]:
+        raise HTTPException(409, "invalid transition")
+    return await send(dict(id=post_id, rev=payload.rev, action=payload.action))
+
+
+@router.post("/posts/{post_id}/save", dependencies=[Depends(writable)])
+async def save(post_id: int, payload: Edit):
+    p = await current(post_id, payload.rev)
+    if p["state"] != "review" or payload.channel not in channels(p):
+        raise HTTPException(409, "not editable")
+    data = p["data"]
+    copy = {k: data.get(k, "") for k in channels(p)}
+    copy[payload.channel] = payload.text.strip()
+    if any(not isinstance(v, str) or not 0 < len(v.strip()) <= LIMITS[k] for k, v in copy.items()):
+        raise HTTPException(422, "invalid copy")
+    body = dict(action="save", id=post_id, rev=payload.rev, copy=copy)
+    if p["kind"] == "media":
+        files = data.get("files", [])
+        if not files or len(files) != len(set(files)):
+            raise HTTPException(409, "invalid attachments")
+        body["files"] = files
+    return await send(body)
+
+
+def ready(s, kind):
+    required = "Immich" if kind == "media" else "Hermes Gateway"
+    if not s["integrations"].get(required):
+        raise HTTPException(409, "source not configured")
+
+
+@router.post("/generate", dependencies=[Depends(writable)])
+async def generate(req: Generate):
+    note = req.note.strip()
+    if (req.kind == "media" and note) or (req.kind in ("project", "win") and not note):
+        raise HTTPException(422, "check note")
+    s = await state()
+    ready(s, req.kind)
+    kind = "media" if req.kind == "media" else "research"
+    return await send(
+        dict(action="generate", kind=kind, note="" if kind == "media" else f"/{req.kind} {note}")
+    )
+
+
+@router.post("/retry", dependencies=[Depends(writable)])
+async def retry(req: Retry):
+    s = await state()
+    job = next((j for j in s["jobs"] if j["id"] == req.id and j["kind"] in KINDS), None)
+    if not job or not job_card(job)["retry"]:
+        raise HTTPException(409, "not retryable")
+    ready(s, job["kind"])
+    return await send(dict(action="retry", id=req.id))

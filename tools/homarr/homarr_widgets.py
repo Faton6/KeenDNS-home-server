@@ -1,3 +1,6 @@
+if __name__ == "__main__":
+    raise SystemExit("Legacy installer disabled. Use homarr_sync.py --check instead.")
+
 import http.cookiejar
 import json
 import pathlib
@@ -10,8 +13,15 @@ BASE = "http://192.168.1.100:7575"
 cred = pathlib.Path("/etc/homeapp/owner-credentials").read_text().split("\n")
 USER, PASSWORD = cred[0], cred[1]
 
+class SameOrigin(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith(BASE + "/"):
+            raise ValueError("unexpected Homarr redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 cj = http.cookiejar.CookieJar()
-opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+opener = urllib.request.build_opener(SameOrigin(), urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cj))
 
 
 def login():

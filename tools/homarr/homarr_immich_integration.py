@@ -1,3 +1,6 @@
+if __name__ == "__main__":
+    raise SystemExit("Legacy installer disabled. Use homarr_sync.py --check instead.")
+
 import json
 import pathlib
 import sys
