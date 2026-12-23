@@ -34,6 +34,21 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  chat:
+    image: homeapp/api:1
+    container_name: home-chat
+    restart: unless-stopped
+    network_mode: host
+    command: ["uvicorn", "app.chat:app", "--host", "192.168.1.100", "--port", "7576", "--no-access-log", "--no-proxy-headers"]
+    env_file:
+      - /etc/homeapp/chat.env
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - /var/lib/homeapp/chat:/data
+
+
 networks:
   homeapp:
     name: homeapp

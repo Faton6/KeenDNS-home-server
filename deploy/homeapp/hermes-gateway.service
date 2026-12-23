@@ -1,0 +1,21 @@
+[Unit]
+Description=Hermes home gateway
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=4
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=debian
+WorkingDirectory=/home/debian
+Environment=HOME=/home/debian
+Environment=PATH=/home/debian/.local/bin:/home/debian/.nvm/versions/node/v24.15.0/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/debian/.local/bin/hermes gateway run --external-supervisor -q
+Restart=on-failure
+RestartSec=12
+UMask=0077
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

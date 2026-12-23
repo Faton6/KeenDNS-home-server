@@ -107,6 +107,11 @@ OVERVIEW = """
 """.replace("CONTENT", EDITOR)
 
 QUEUE = {
+    "slot": action(
+        "/studio/slot",
+        "kind day hour oldDay oldHour",
+        "Изменить время подготовки? Сегодняшнее задание может начаться сразу.",
+    ),
     "state": STATE,
     "inbox": get("/studio/ideas"),
     "remember": action("/studio/ideas", "kind note", "Сохранить только на домашнем сервере?", "inbox"),
@@ -133,6 +138,13 @@ ACTIONS = """
       <Text fw={600} size="sm">Подготовка по расписанию · {data.state.zone}</Text>
       <Group gap="md"><Text size="sm">Исследования · {data.state.research}</Text><Text size="sm">Instagram · {data.state.media}</Text></Group>
       <Divider/>
+      <Select size="xs" bind="scheduleKind" defaultValue="research" allowDeselect={false} data={[{value:"research",label:"Исследования"},{value:"media",label:"Instagram"}]}/>
+      {[data.state.slots[inputs.scheduleKind ?? "research"]].map(slot => <Group gap={5} wrap="nowrap">
+        <Select bind="day" resetKey={(inputs.scheduleKind ?? "research")+slot.join("-")} size="xs" style={{flex:1}} defaultValue={String(slot[0])} allowDeselect={false}
+          data={["Выкл.","Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map((label,i)=>({label:label,value:String(i)}))}/>
+        <NumberInput bind="hour" resetKey={(inputs.scheduleKind ?? "research")+slot.join("-")} size="xs" w={74} min={0} max={23} defaultValue={slot[1]}/>
+        <ActionButton requestId="slot" size="xs" params={{kind:inputs.scheduleKind ?? "research",day:inputs.day ?? String(slot[0]),hour:inputs.hour ?? slot[1],oldDay:slot[0],oldHour:slot[1]}}>Сохранить</ActionButton>
+      </Group>)}
       {data.state.integrations.map(i => <Group key={i.name} justify="space-between"><Text size="sm">{i.name}</Text><Badge color={i.ready ? "teal" : "gray"} variant="light">{i.ready ? "Настроено" : "Нет настроек"}</Badge></Group>)}
       <Text size="xs" c="dimmed">Показано наличие настроек. Доступность сервисов проверяется отдельно.</Text>
     </Stack> : inputs.area === "jobs" ? <Stack gap="xs">

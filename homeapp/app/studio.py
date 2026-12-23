@@ -86,6 +86,8 @@ async def _hub_request(url, headers, path, body=None):
             raise HTTPException(409, "refresh and check the current state")
         response.raise_for_status()
         result = response.json()
+        if isinstance(result, dict) and result.get("error") and path == "/study":
+            raise HTTPException(409, "reload lesson")
         if not isinstance(result, dict) or result.get("error"):
             raise HTTPException(502, "invalid response")
         return result
@@ -184,6 +186,7 @@ async def studio_state(page: int = Query(1, ge=1)):
         pages=max(1, (len(posts) + 11) // 12),
         jobs=jobs,
         zone=s["zone"],
+        slots={k: s[k] for k in KINDS},
         research=schedule(s["research"]),
         media=schedule(s["media"]),
         integrations=[
@@ -259,3 +262,23 @@ async def retry(req: Retry):
         raise HTTPException(409, "not retryable")
     ready(s, job["kind"])
     return await send(dict(action="retry", id=req.id))
+
+
+class Slot(Strict):
+    kind: Literal["research", "media"]
+    day: str = Field(pattern=r"^[0-7]$")
+    hour: int = Field(ge=0, le=23)
+    oldDay: int = Field(ge=0, le=7)
+    oldHour: int = Field(ge=0, le=23)
+
+
+@router.post("/slot", dependencies=[Depends(writable)])
+async def slot(body: Slot):
+    return await send(
+        dict(
+            action="slot",
+            kind=body.kind,
+            slot=[int(body.day), body.hour],
+            previous=[body.oldDay, body.oldHour],
+        )
+    )

@@ -3,10 +3,10 @@
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import Depends, APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, Field, ValidationError
 
-from .studio import _hub_client, _hub_request
+from .studio import Strict, writable, _hub_client, _hub_request
 
 router = APIRouter(prefix="/studio/courses")
 PAGE_SIZE = 4
@@ -122,3 +122,36 @@ async def lesson(cid: int = Path(ge=1, le=MAX_ID), idx: int = Path(ge=0, lt=16))
     if not isinstance(content, dict):
         raise _bad_data()
     return {"sections": _blocks(content)}
+
+
+class Answer(Strict):
+    turn: int = Field(ge=0)
+    index: int = Field(ge=0, le=3)
+    answer: int = Field(ge=0, le=3)
+
+
+@router.get("/{cid}/lessons/{idx}/quiz")
+async def quiz(cid: int = Path(ge=1), idx: int = Path(ge=0, lt=16)):
+    data = await _hub_request(*_hub_client(), "/study", dict(op="read", id=cid, idx=idx))
+    index = len(data["answers"])
+    if not 0 <= index < len(data["quiz"]) <= 4:
+        raise _bad_data()
+    item = data["quiz"][index]
+    return dict(turn=data["turn"], index=index, question=item["question"], options=item["options"])
+
+
+@router.post("/{cid}/lessons/{idx}/answer", dependencies=[Depends(writable)])
+async def answer(body: Answer, cid: int = Path(ge=1), idx: int = Path(ge=0, lt=16)):
+    data = await _hub_request(
+        *_hub_client(), "/study", dict(op="answer", id=cid, idx=idx, **body.model_dump())
+    )
+    last = data["answers"][-1]
+    return dict(
+        cid=cid,
+        idx=idx,
+        ok=last["ok"],
+        why=last["why"],
+        correct=last["correct"],
+        score=data.get("score"),
+        due=data.get("due"),
+    )
