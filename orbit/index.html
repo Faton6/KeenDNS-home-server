@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit · Управление VPN</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#17233b;font:15px/1.5 "Segoe UI",sans-serif}header{background:#121f38;color:white}header>div,main{max-width:1120px;margin:auto;padding:0 28px}header>div,.row,nav,.brand,.item,.flow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header>div{min-height:80px}.brand{font-weight:700;font-size:24px;letter-spacing:-.7px;margin-right:30px}.logo{height:30px;width:30px;border:3px solid #68e1cf;border-radius:50%;position:relative;transform:rotate(-35deg)}.logo:before{content:"";position:absolute;inset:5px -9px;border:2px solid white;border-radius:50%}nav{gap:4px}button,input,textarea,select{font:inherit;border:1px solid #d6deea;border-radius:9px;padding:10px 14px;background:white;color:inherit}button{cursor:pointer;font-weight:600;transition:.15s}button:hover{border-color:#5069d9;color:#334ec1}button:disabled{opacity:.5}nav button{background:none;color:#b6c1d8;border:none}nav button.active,nav button:hover{background:#283b59;color:white}
+main{padding-top:34px;padding-bottom:50px}h1{font-size:30px;letter-spacing:-1px;margin:0}h2{font-size:19px;margin:0 0 12px}p{margin:6px 0 18px;color:#59708b}small{display:block;color:#637491;font-size:13px}.push{margin-left:auto}.top{margin-bottom:22px}.primary,.primary:hover{color:white;background:#3258d8;border-color:#3258d8}.primary:hover{background:#2445bd}.panel,.item,.flow{background:white;border:1px solid #dfe5ef;border-radius:15px;padding:24px;margin:14px 0}.item{margin:10px 0;padding:17px 20px;overflow-wrap:anywhere}.flow{background:#192d4a;color:white;padding:28px;gap:20px}.flow small{color:#b5c8e8}.flow b{font-size:18px}.arrow{color:#66e6d3;font-size:24px}.good{color:#098469}.danger{color:#b73949}.empty{text-align:center;padding:46px 16px}.empty p{max-width:510px;margin:6px auto 22px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+label{display:block;font-weight:600;margin:12px 0}label small{font-weight:400}input,textarea,select{display:block;width:100%;margin-top:5px;font-weight:400}textarea{resize:vertical;min-height:95px}input[type=checkbox]{width:40px;height:21px;appearance:none;border-radius:20px;background:#d6deea;position:relative;margin:0;padding:0;cursor:pointer}input[type=checkbox]:checked{background:#3258d8}input[type=checkbox]:before{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:white}input:checked:before{left:21px}.toggle{display:flex;justify-content:space-between;padding:15px;border:1px solid #dfe5ef;border-radius:10px;margin:0}dialog{border:none;border-radius:18px;max-width:min(500px,96vw);width:100%;color:inherit;padding:26px}dialog::backdrop{background:#07173180}img{display:block;margin:auto;width:min(240px,100%)}#msg{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);border-radius:10px;background:#152746;color:white;padding:14px 24px;z-index:5}progress{width:100%;height:12px;accent-color:#3258d8}.mini{font-size:13px;padding:7px 10px}.stats{font-size:25px}#err{color:#ba3333}code{overflow-wrap:anywhere}
+@media(max-width:700px){header>div,main{padding:18px 14px}.brand{margin:0}nav{width:100%;overflow:auto;flex-wrap:nowrap}nav button{padding:8px;font-size:14px}.item,.panel,.flow{padding:16px}.item .push{width:100%}.flow{gap:10px}.flow b{font-size:14px}h1{font-size:24px}}
+</style></head>
+<body><header><div><div class="brand"><i class="logo"></i>Orbit</div><nav id="nav"></nav></div></header>
+<main id="page"></main><dialog id="modal"><form id="form"><div id="body"></div><p id="err"></p><div class="row"><button type="button" onclick="modal.close()">Закрыть</button><button class="primary push" id="save">Сохранить</button></div></form></dialog><div id="msg" hidden></div>
+<script>
+const $=id=>document.getElementById(id)
+const modal=$('modal'), form=$('form')
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const pages=['Обзор','Пользователи','Провайдеры','Маршруты','Расход LTE']
+let state, tab=0,timer
+function toast(text){
+ $('msg').textContent=text;$('msg').hidden=false
+ clearTimeout(timer);timer=setTimeout(()=>$('msg').hidden=true,4000)
+}
+async function load(){
+ state=await (await fetch('/api')).json()
+ render(tab)
+}
+async function post(data){
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit':'1'},body:JSON.stringify(data)})
+ if(!r.ok){const detail=(await r.json()).detail;throw Error(typeof detail==='string'?detail:'Проверьте введённые значения')}
+ await load()
+ toast('Изменения сохранены')
+}
+function ask(data,title){
+ if(confirm(title))post(data).catch(e=>toast(e.message))
+}
+function openForm(title,html,action){
+ $('body').innerHTML='<h2>'+title+'</h2>'+html
+ $('save').hidden=!action
+ $('err').textContent=''
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  if(!action)return
+  $('save').disabled=true
+  try{await action(Object.fromEntries(new FormData(form)));modal.close()}
+  catch(e){$('err').textContent=e.message}
+  finally{$('save').disabled=false}
+ }
+ modal.showModal()
+}
+function user(id=0){
+ const u=state.users.find(x=>x.id===id)
+ openForm(id?'Изменить подключение':'Новый пользователь',`
+ <label>Имя<input name="name" required maxlength="60" value="${esc(u?.name||'')}"></label>
+ <label>Персональная ссылка доверенного VPN<textarea name="data" required placeholder="vless://…" autocomplete="off"></textarea></label>
+ <small>Нужен действующий доступ на доверенном сервере. Поддерживаются TCP, WS и gRPC с TLS или REALITY.</small>`,
+ d=>post({...d,action:'user',uid:id}))
+}
+function share(id){
+ const u=state.users.find(x=>x.id===id)
+ openForm('Подписка · '+esc(u.name),`
+ <img src="/api/qr/${id}" alt="QR подписки"><input readonly value="${esc(u.link)}" onclick="this.select()">
+ <p>${state.base.startsWith('http://127.')?'Локальная ссылка работает только на этом ПК. Для Android нужен публичный адрес HTTPS.':'Ссылка даёт доступ к ключам подключения.'}</p>
+ <button type="button" id="copy">Скопировать</button> <a href="/sub/${u.link.split('/').pop()}" download="orbit.json">Скачать JSON</a>`)
+ $('copy').onclick=async()=>{await navigator.clipboard.writeText(u.link);$('copy').textContent='Скопировано'}
+}
+function provider(id=0){
+ const p=state.providers.find(x=>x.id===id)
+ openForm(p?esc(p.name):'Новый провайдер',`
+ ${p?'':'<label>Название<input name="name" maxlength="60" required></label><label>Подписка HTTPS или список VLESS<textarea required name="data" autocomplete="off"></textarea></label><label>Группа<select name="mode"><option value="auto">По заголовкам WiFi и LTE</option><option value="both">Обе группы</option><option value="home">Только домашняя</option><option value="lte">Только LTE</option></select></label>'}
+ <div class="grid"><label>Лимит LTE, ГиБ<input name="cap" type="number" step="any" min="0" required value="${p?.cap||0}"><small>0 — безлимитный</small></label>
+ <label>Приоритет<input name="priority" type="number" min="1" max="999" required value="${p?.priority||1}"><small>1 — наивысший</small></label></div>`,
+ d=>post({...d,action:p?'edit':'provider',pid:id}))
+}
+function meter(uid,pid){
+ const u=state.users.find(x=>x.id===uid)
+ openForm(esc(u.name),`<label>Расход за период, ГиБ<input name="cap" type="number" min="0" step="any" required value="${u.usage[pid]}"></label>`,d=>post({...d,uid,pid,action:'usage'}))
+}
+function rules(){
+ post({action:'rules',services:[...document.querySelectorAll('[data-service]:checked')].map(e=>e.value),
+ domains:$('domains').value.split(/[\s,]+/),modern:$('modern').checked}).catch(e=>toast(e.message))
+}
+function render(n){
+ tab=n
+ const {users,providers,enabled,domains,services,modern}=state
+ $('nav').innerHTML=pages.map((s,i)=>`<button class="${i===n?'active':''}" onclick="render(${i})">${s}</button>`).join('')
+ const add=n===1?'<button class="primary push" onclick="user()">Добавить пользователя</button>':n===2?'<button class="primary push" onclick="provider()">Добавить провайдера</button>':''
+ let html=`<div class="row top"><h1>${pages[n]}</h1>${add}</div>`
+ const empty=(text,action,label)=>`<div class="panel empty"><h2>${text}</h2><button onclick="${action}">${label}</button></div>`
+ const sources=providers.map(p=>`<div class="item"><div><b>${esc(p.name)}</b>
+ <small>Домашних ${p.counts.home} · LTE ${p.counts.lte} · Пропущено ${p.skipped}</small>
+ <small class="${p.failed?'danger':'good'}">${p.failed?'Ошибка обновления':p.auto?'Последний запрос':'Импорт'} · ${new Date(p.checked*1000).toLocaleString('ru')}</small></div>
+ <div class="push">LTE ${p.cap?p.cap+' ГиБ':'∞'}<small>Приоритет ${p.priority}</small></div>
+ ${n===2?`<div class="row">${p.auto?`<button class="mini" onclick="post({action:'refresh',pid:${p.id}}).catch(e=>toast(e.message))">Обновить</button>`:''}
+ <button class="mini" onclick="provider(${p.id})">Настроить</button><button class="mini danger" onclick="ask({action:'remove-provider',pid:${p.id}},'Удалить источник и его показатели расхода?')">Удалить</button></div>`:''}</div>`).join('')
+ if(n===0){
+ html+=`<div class="flow"><div><small>Через VPN</small><b>${enabled.map(k=>services[k]).join(', ')||'Нет сервисов'}${domains.length?' + '+domains.length:''}</b></div><span class="arrow">→</span><div><small>Напрямую или через посредника</small><b>Доверенный VPN</b></div><button class="push mini" style="color:#17233b" onclick="render(3)">Настроить</button></div>
+ <div class="grid">${[['Пользователи',users.length],['Домашние узлы',providers.reduce((a,p)=>a+p.counts.home,0)],['Мобильные узлы',providers.reduce((a,p)=>a+p.counts.lte,0)]].map(([label,v])=>`<div class="panel"><small>${label}</small><b class="stats">${v}</b></div>`).join('')}</div>
+ ${!users.length?`<div class="panel empty"><h2>Подключите первого пользователя</h2><p>Укажите персональную ссылку доверенного сервера. Orbit создаст подписку Happ с двумя профилями.</p><button class="primary" onclick="user()">Добавить пользователя</button> <button onclick="provider()">Добавить провайдера</button></div>`:''}
+ ${sources?'<h2>Источники подключений</h2>'+sources:''}`
+ }
+ if(n===1)html+=users.map(u=>`<div class="item"><div><b>${esc(u.name)}</b><small>${esc(u.host)}</small></div><div class="row push"><button class="mini primary" onclick="share(${u.id})">Ссылка и QR</button>
+ <button class="mini" onclick="user(${u.id})">Заменить выход</button>
+ <button class="mini" onclick="ask({action:'rotate',uid:${u.id}},'Заменить ссылку подписки? Уже скачанные ключи продолжат работать.')">Сменить ссылку</button>
+ <button class="mini danger" onclick="ask({action:'remove-user',uid:${u.id}},'Удалить пользователя и его статистику? Ключи на серверах останутся действующими.')">Удалить</button></div></div>`).join('')||'<p>Добавьте пользователя для выпуска персональной подписки.</p>'
+ if(n===2)html+='<p>HTTPS-источники обновляются каждые 12 часов. На LTE первыми проверяются безлимитные провайдеры.</p>'+sources
+ if(n===3)html+=`<div class="panel"><h2>Сервисы через VPN</h2><p>Остальной трафик идёт напрямую. При недоступности всех цепочек выбранные сервисы также переходят на прямое соединение.</p>
+ <div class="grid">${Object.entries(services).map(([k,v])=>`<label class="toggle">${v}<input type="checkbox" data-service value="${k}" ${enabled.includes(k)?'checked':''}></label>`).join('')}</div>
+ <label>Дополнительные домены<textarea id="domains" placeholder="example.org">${esc(domains.join('\n'))}</textarea></label>
+ <label class="toggle">Новый формат Xray с плоскими настройками VLESS<input type="checkbox" id="modern" ${modern?'checked':''}></label>
+ <p>Оставьте выключенным для версий Happ с форматом vnext. Изменения вступят в силу после обновления подписки и переподключения.</p>
+ <button class="primary" onclick="rules()">Сохранить</button></div>`
+ if(n===4){
+ html+='<p>Введите накопленный расход по каждому пользователю вручную. После достижения доли провайдер исключается из следующей мобильной конфигурации.</p>'
+ html+=providers.filter(p=>p.cap).map(p=>`<div class="panel"><h2>${esc(p.name)} · ${p.cap} ГиБ</h2>
+ ${users.map(u=>`<div class="item"><div style="flex:1"><b>${esc(u.name)}</b><small>${u.usage[p.id]} из ${(p.cap/users.length).toFixed(2)} ГиБ</small><progress max="${p.cap/users.length}" value="${u.usage[p.id]}"></progress></div><button onclick="meter(${u.id},${p.id})">Ввести расход</button></div>`).join('')}
+ <button onclick="ask({action:'reset',pid:${p.id}},'Обнулить все показания провайдера?')">Новый период</button></div>`).join('')||empty('Нет провайдеров с лимитом','render(2)','К провайдерам')
+ }
+ $('page').innerHTML=html
+}
+load().catch(()=>toast('Не удалось загрузить панель'))
+</script></body></html>

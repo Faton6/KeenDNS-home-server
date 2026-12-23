@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict Orbit port to loopback and docker management subnet
+After=docker.service network-online.target
+Before=orbit.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C INPUT -i lo -p tcp --dport 8765 -j ACCEPT 2>/dev/null || iptables -I INPUT -i lo -p tcp --dport 8765 -j ACCEPT; iptables -C INPUT ! -i lo ! -s 172.30.0.0/24 -p tcp --dport 8765 -j DROP 2>/dev/null || iptables -I INPUT ! -i lo ! -s 172.30.0.0/24 -p tcp --dport 8765 -j DROP'
+
+[Install]
+WantedBy=multi-user.target

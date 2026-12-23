@@ -3,12 +3,14 @@ bridge tokens stay server-side and are never returned to the browser."""
 
 import os
 import re
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import Field
 
-from .studio import authorize, writable
+from .studio import Strict, authorize, writable
 
 router = APIRouter(prefix="/lab", dependencies=[Depends(authorize)])
 ACTION = re.compile(r"^(start|stop|restart)$")
@@ -144,3 +146,52 @@ async def local_ai_status():
 async def local_ai_wol():
     data, _ = await _call("POST", "/wol/local-ai", "LAB_TOKEN_CONTROL")
     return JSONResponse(data, status_code=202)
+
+
+class OrbitChange(Strict):
+    action: Literal["user", "provider", "rules", "usage", "refresh", "remove-user", "remove-provider", "reset", "edit", "rotate"]
+    uid: int = Field(0, ge=0)
+    pid: int = Field(0, ge=0)
+    name: str = Field("", max_length=60)
+    data: str = Field("", max_length=4000000)
+    mode: Literal["auto", "both", "home", "lte"] = "auto"
+    cap: float = Field(0, ge=0, le=1e7)
+    priority: int = Field(1, ge=1, le=999)
+    services: list[str] = Field(default_factory=list)
+    domains: list[str] = Field(default_factory=list)
+    modern: bool = False
+
+
+def _orbit_url():
+    url = os.getenv("ORBIT_URL", "").rstrip("/")
+    if not url.startswith("http://") or len(url) > 80:
+        raise HTTPException(503, "orbit adapter is not configured")
+    return url
+
+
+async def _orbit(method, path, body=None):
+    try:
+        async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
+            response = await client.request(method, _orbit_url() + path, headers={"X-Orbit": "1"}, json=body)
+    except httpx.HTTPError:
+        raise HTTPException(502, "orbit is unreachable") from None
+    if response.status_code == 400:
+        raise HTTPException(400, "orbit rejected the change")
+    if response.status_code == 404:
+        raise HTTPException(404, "orbit: not found")
+    if response.status_code >= 400:
+        raise HTTPException(502, "orbit returned an error")
+    try:
+        return response.json()
+    except ValueError:
+        raise HTTPException(502, "orbit returned invalid data") from None
+
+
+@router.get("/orbit/state")
+async def orbit_state():
+    return await _orbit("GET", "/api")
+
+
+@router.post("/orbit/change", dependencies=[Depends(writable)])
+async def orbit_change(body: OrbitChange):
+    return await _orbit("POST", "/api", body.model_dump())

@@ -1,0 +1,22 @@
+[Unit]
+Description=Orbit subscriptions (internal adapter service, 172.30.0.1:8765)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=orbit
+Group=orbit
+WorkingDirectory=/opt/orbit
+Environment=ORBIT_DB=/var/lib/orbit/orbit.db
+Environment=ORBIT_PUBLIC=https://sub.kesha6.netcraze.pro
+ExecStart=/opt/orbit/venv/bin/uvicorn app:app --host 172.30.0.1 --port 8765 --no-access-log --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/orbit
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

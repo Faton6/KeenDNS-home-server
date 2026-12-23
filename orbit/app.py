@@ -1,0 +1,238 @@
+import asyncio
+import json
+import os
+import secrets
+import socket
+import sqlite3
+import time
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+import qrcode
+import qrcode.image.svg
+import uvicorn
+from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from routes import SERVICES, build, eligible, feed, hostname, vless
+
+ROOT=Path(__file__).parent
+DB=Path(os.environ.get("ORBIT_DB", ROOT/"orbit.db"))
+BASE=os.environ.get("ORBIT_PUBLIC","http://127.0.0.1:8765").rstrip("/")
+PERIOD=12*3600
+
+@contextmanager
+def db():
+    con=sqlite3.connect(DB,timeout=10)
+    con.row_factory=sqlite3.Row
+    try:
+        with con:
+            con.execute("PRAGMA foreign_keys=ON")
+            con.execute("BEGIN IMMEDIATE")
+            yield con
+    finally:
+        con.close()
+
+def init():
+    with db() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+            token TEXT UNIQUE, endpoint TEXT);
+        CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+            priority INTEGER, limit_gb REAL, source TEXT, mode TEXT, nodes TEXT,
+            checked INTEGER, skipped INTEGER, failed INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS usage(uid INTEGER REFERENCES users ON DELETE CASCADE,
+            pid INTEGER REFERENCES providers ON DELETE CASCADE, amount REAL, PRIMARY KEY(uid,pid));
+        CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, services TEXT, domains TEXT, modern INTEGER);
+        INSERT OR IGNORE INTO config VALUES(1,'["telegram","instagram","youtube"]','[]',0);
+        """)
+
+def download(url):
+    addr=urlsplit(url)
+    if addr.scheme!="https" or not addr.hostname or addr.username or addr.port not in (443,None):
+        raise ValueError("Нужна HTTPS-подписка на порту 443")
+    host=hostname(addr.hostname)
+    ip=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)[0][4][0]
+    hostname(ip)
+    # Pin this validated address and retain hostname verification on the original domain.
+    target=httpx.URL(url).copy_with(host=ip)
+    headers={"Host":host,"User-Agent":"Happ/1.0","Accept-Encoding":"identity"}
+    with httpx.Client(timeout=12,trust_env=False) as client, client.stream(
+        "GET",target,headers=headers,extensions={"sni_hostname":host}
+    ) as res:
+        if res.status_code!=200 or res.headers.get("content-encoding","identity")!="identity":
+            raise ValueError("Источник не выдал список VLESS")
+        data=bytearray()
+        for part in res.iter_raw():
+            data.extend(part)
+            if len(data)>4_000_000:
+                raise ValueError("Слишком большой ответ")
+    return data.decode("utf-8-sig")
+
+def update(pid):
+    with db() as c:
+        p=c.execute("SELECT * FROM providers WHERE id=?",(pid,)).fetchone()
+    if not p or not p["source"]:
+        return False
+    try:
+        nodes,skipped=feed(download(p["source"]),p["mode"])
+    except Exception:
+        with db() as c:
+            c.execute("UPDATE providers SET failed=1, checked=? WHERE id=?",(time.time(),pid))
+        return False
+    with db() as c:
+        c.execute("UPDATE providers SET nodes=?,skipped=?,checked=?,failed=0 WHERE id=?",
+                  (json.dumps(nodes),skipped,time.time(),pid))
+    return True
+
+async def sync():
+    while True:
+        with db() as c:
+            ids=[p[0] for p in c.execute("SELECT id FROM providers WHERE source!='' AND checked<?",(time.time()-PERIOD,))]
+        for pid in ids:
+            await asyncio.to_thread(update,pid)
+        await asyncio.sleep(300)
+
+@asynccontextmanager
+async def lifespan(app):
+    init()
+    task=asyncio.create_task(sync())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+
+@app.middleware("http")
+async def local(request:Request, call_next):
+    if not request.url.path.startswith("/sub/"):
+        if request.url.hostname not in ("localhost","127.0.0.1","testserver","172.30.0.1"):
+            return Response(status_code=403)
+        if request.method!="GET" and request.headers.get("X-Orbit")!="1":
+            return Response(status_code=403)
+    result=await call_next(request)
+    result.headers.update({"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+    return result
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT/"index.html")
+
+def snapshot(c):
+    users=c.execute("SELECT * FROM users ORDER BY id").fetchall()
+    providers=c.execute("SELECT * FROM providers ORDER BY priority,id").fetchall()
+    usage={(u,p):v for u,p,v in c.execute("SELECT * FROM usage")}
+    cfg=c.execute("SELECT * FROM config").fetchone()
+    return users,providers,usage,cfg
+
+@app.get("/api")
+def dashboard():
+    with db() as c:
+        users,providers,usage,cfg=snapshot(c)
+    return dict(base=BASE, services=SERVICES, enabled=json.loads(cfg["services"]),domains=json.loads(cfg["domains"]),
+                modern=bool(cfg["modern"]),
+                users=[dict(id=u["id"],name=u["name"],link=BASE+"/sub/"+u["token"],
+                            host=json.loads(u["endpoint"])["settings"]["vnext"][0]["address"],
+                            usage={p["id"]:usage.get((u["id"],p["id"]),0) for p in providers}) for u in users],
+                providers=[dict(id=p["id"],name=p["name"],priority=p["priority"],cap=p["limit_gb"],
+                                auto=bool(p["source"]),failed=p["failed"],checked=p["checked"],skipped=p["skipped"],
+                                counts={k:len(v) for k,v in json.loads(p["nodes"]).items()}) for p in providers])
+
+@app.get("/api/qr/{uid}")
+def qr(uid:int):
+    with db() as c:
+        row=c.execute("SELECT token FROM users WHERE id=?",(uid,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    code=qrcode.make(BASE+"/sub/"+row[0],image_factory=qrcode.image.svg.SvgPathImage)
+    return Response(code.to_string(),media_type="image/svg+xml")
+
+class Change(BaseModel):
+    action:Literal["user","provider","rules","usage","refresh","remove-user","remove-provider","reset","edit","rotate"]
+    uid:int=0
+    pid:int=0
+    name:str=Field("",max_length=60)
+    data:str=Field("",max_length=4000000)
+    mode:Literal["auto","both","home","lte"]="auto"
+    cap:float=Field(0,ge=0,le=1e7,allow_inf_nan=False)
+    priority:int=Field(1,ge=1,le=999)
+    services:list[str]=Field(default_factory=list)
+    domains:list[str]=Field(default_factory=list)
+    modern:bool=False
+
+@app.post("/api")
+def change(x:Change):
+    action=x.action
+    if action=="refresh":
+        if not update(x.pid):
+            raise HTTPException(400,"Источник недоступен. Сохранена предыдущая версия.")
+        return {"ok":True}
+    try:
+        if action in ("user","provider") and not x.name.strip():
+            raise ValueError()
+        if action=="provider":
+            source=x.data.strip() if x.data.strip().startswith("https://") else ""
+            nodes,skipped=feed(download(source) if source else x.data,x.mode)
+        with db() as c:
+            if action=="user":
+                endpoint=json.dumps(vless(x.data))
+                if x.uid:
+                    c.execute("UPDATE users SET endpoint=?,name=? WHERE id=?",(endpoint,x.name.strip(),x.uid))
+                else:
+                    c.execute("INSERT INTO users(name,token,endpoint) VALUES(?,?,?)",
+                              (x.name.strip(),secrets.token_urlsafe(32),endpoint))
+            elif action=="provider":
+                c.execute("""INSERT INTO providers(name,priority,limit_gb,source,mode,nodes,checked,skipped)
+                             VALUES(?,?,?,?,?,?,?,?)""",
+                          (x.name.strip(),x.priority,x.cap,source,x.mode,json.dumps(nodes),time.time(),skipped))
+            elif action=="edit":
+                c.execute("UPDATE providers SET limit_gb=?,priority=? WHERE id=?",(x.cap,x.priority,x.pid))
+            elif action=="usage":
+                c.execute("INSERT OR REPLACE INTO usage VALUES(?,?,?)",(x.uid,x.pid,x.cap))
+            elif action=="reset":
+                c.execute("DELETE FROM usage WHERE pid=?",(x.pid,))
+            elif action=="rules":
+                if not set(x.services)<=SERVICES.keys():
+                    raise ValueError()
+                domains=list(dict.fromkeys(hostname(d.strip()) for d in x.domains if d.strip()))
+                c.execute("UPDATE config SET services=?,domains=?,modern=?",
+                          (json.dumps(x.services),json.dumps(domains),x.modern))
+            elif action=="remove-user":
+                c.execute("DELETE FROM users WHERE id=?",(x.uid,))
+            elif action=="remove-provider":
+                c.execute("DELETE FROM providers WHERE id=?",(x.pid,))
+            elif action=="rotate":
+                c.execute("UPDATE users SET token=? WHERE id=?",(secrets.token_urlsafe(32),x.uid))
+    except sqlite3.IntegrityError:
+        raise HTTPException(400,"Проверьте уникальность имени и наличие пользователя")
+    except (ValueError,OSError,httpx.HTTPError):
+        raise HTTPException(400,"Проверьте адрес, формат VLESS, группу и доступность источника")
+    return {"ok":True}
+
+@app.get("/sub/{token}")
+def profiles(token:str):
+    with db() as c:
+        users,providers,usage,cfg=snapshot(c)
+    user=next((u for u in users if u["token"]==token),None)
+    if not user:
+        raise HTTPException(404)
+    result=[]
+    for mode in ("home","lte"):
+        pools=eligible(providers,usage,len(users),user["id"],mode)
+        conf=build(json.loads(user["endpoint"]),pools,json.loads(cfg["services"]),json.loads(cfg["domains"]),mode=="lte")
+        if cfg["modern"]:
+            for o in conf["outbounds"]:
+                if o["protocol"]=="vless":
+                    server=o["settings"]["vnext"][0]
+                    auth=server.pop("users")[0]
+                    o["settings"]={**server,**auth}
+        result.append(conf)
+    return Response(json.dumps(result,ensure_ascii=False),media_type="application/json",
+                    headers={"profile-title":"Orbit","profile-update-interval":"1"})
+
+if __name__=="__main__":
+    uvicorn.run(app,host="127.0.0.1",port=8765,access_log=False,proxy_headers=False)
