@@ -117,6 +117,24 @@ async def omniroute_action(action: str):
     return JSONResponse(data, status_code=202)
 
 
+@router.get("/weekbackup/status")
+async def weekbackup_status():
+    return (await _call("GET", "/weekbackup/status"))[0]
+
+
+@router.get("/weekbackup/logs")
+async def weekbackup_logs(tail: int = Query(40, ge=1, le=100)):
+    return (await _call("GET", "/weekbackup/logs", params={"tail": tail}))[0]
+
+
+@router.post("/weekbackup/{action}", dependencies=[Depends(writable)])
+async def weekbackup_action(action: str):
+    if action not in ("local", "cloud", "verify"):
+        raise HTTPException(422, "unsupported action")
+    data, _ = await _call("POST", f"/weekbackup/{action}", "LAB_TOKEN_CONTROL")
+    return JSONResponse(data, status_code=202)
+
+
 @router.get("/local-ai/status")
 async def local_ai_status():
     return (await _call("GET", "/host/local-ai/status"))[0]

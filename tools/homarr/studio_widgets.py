@@ -2,6 +2,7 @@
 
 from learning_widget import TEMPLATE as COURSE, REQUESTS as STUDY
 from models_widget import TEMPLATE as MODELS_TEMPLATE, REQUESTS as MODELS_REQUESTS
+from weekbackup_widget import TEMPLATE as WB_TEMPLATE, REQUESTS as WB_REQUESTS
 
 
 def get(path):
@@ -255,4 +256,5 @@ WIDGETS = [
     ("Студия · viblearn", COURSE, STUDY),
     ("AI Lab · Hermes", LAB_TEMPLATE, LAB_REQUESTS),
     ("AI Lab · OmniRoute", MODELS_TEMPLATE, MODELS_REQUESTS),
+    ("Обслуживание · Копии", WB_TEMPLATE, WB_REQUESTS),
 ]

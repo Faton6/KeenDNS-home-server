@@ -51,6 +51,8 @@ SERVICES = [
     "homeapp.service",
     "home-service.service",
     "weekbackup-web.service",
+    "weekbackup-local.service",
+    "weekbackup-cloud.service",
     "weekbackup-local.timer",
     "weekbackup-cloud.timer",
     "tg-shell.service",
@@ -58,6 +60,11 @@ SERVICES = [
     "xray-lan-guard.service",
 ]
 DISK_PATHS = ["/", "/media/debian/service_disk", "/mnt/backup-hdd"]
+WB_LOCAL = "weekbackup-local.service"
+WB_CLOUD = "weekbackup-cloud.service"
+WB_VERIFY = "weekbackup-verify.service"
+WB_LAST = "/mnt/backup-hdd/service-backups/last-success.txt"
+WB_ENV = "/etc/weekbackup/.env"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -89,7 +96,8 @@ def run(args, timeout=10):
 
 def show(unit):
     code, out, _ = run(["systemctl", "show", "-p",
-                        "ActiveState,SubState,MainPID,NRestarts,UnitFileState,ActiveEnterTimestamp", unit])
+                        "ActiveState,SubState,MainPID,NRestarts,UnitFileState,ActiveEnterTimestamp,Result,ExecMainStatus",
+                        unit])
     data = {}
     for line in out.splitlines():
         if "=" in line:
@@ -101,6 +109,8 @@ def show(unit):
         "pid": int(data.get("MainPID") or 0),
         "restarts": int(data.get("NRestarts") or 0),
         "enabled": data.get("UnitFileState", "unknown"),
+        "result": data.get("Result", ""),
+        "exit": int(data.get("ExecMainStatus") or 0),
     }
 
 
@@ -469,6 +479,77 @@ def wol_start():
     return 202, {"state": "starting", "until": int(now + LOCAL_AI_TIMEOUT), "timeout": LOCAL_AI_TIMEOUT}
 
 
+# ---------------------------------------------------------------- weekbackup
+
+
+def root_file(path):
+    code, out, _ = run(["sudo", "-n", "/usr/bin/cat", path], timeout=6)
+    if code != 0:
+        return None
+    return out
+
+
+def journal_tail(unit, lines=3):
+    code, out, _ = run(["journalctl", "-u", unit, "-n", str(lines), "-o", "cat", "--no-pager"], timeout=8)
+    rows = [sanitize(line)[:300] for line in out.splitlines() if line.strip()]
+    return rows[-lines:]
+
+
+def weekbackup_state():
+    units = {
+        "local": show(WB_LOCAL),
+        "cloud": show(WB_CLOUD),
+        "verify": show(WB_VERIFY),
+        "timer_local": show("weekbackup-local.timer"),
+        "timer_cloud": show("weekbackup-cloud.timer"),
+    }
+    text = root_file(WB_LAST)
+    last, age = "—", None
+    if text and text.strip():
+        last = text.strip().splitlines()[0][:40]
+        try:
+            stamp = datetime.fromisoformat(last)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            age = round((datetime.now(timezone.utc) - stamp).total_seconds() / 3600, 1)
+        except ValueError:
+            age = None
+    env_text = root_file(WB_ENV) or ""
+    env = {}
+    for line in env_text.splitlines():
+        if "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            env[key.strip()] = value.strip().strip("'").strip('"')
+    provider = env.get("CLOUD_PROVIDER", "")
+    configured = bool(
+        env.get("ARCHIVE_PASSWORD")
+        and (
+            (provider == "yandex" and env.get("YANDEX_TOKEN"))
+            or (provider == "google" and (env.get("GOOGLE_REFRESH_TOKEN") or env.get("GOOGLE_DRIVE_REFRESH_TOKEN")))
+        )
+    )
+    cloud_log = journal_tail(WB_CLOUD, 4)
+    local_log = journal_tail(WB_LOCAL, 2)
+    return {
+        "units": units,
+        "last_success": last,
+        "age_hours": age,
+        "cloud_configured": configured,
+        "cloud_provider": provider or "—",
+        "cloud_last_line": (cloud_log[-1] if cloud_log else "")[:200],
+        "local_last_line": (local_log[-1] if local_log else "")[:200],
+    }
+
+
+def weekbackup_logs(tail):
+    tail = max(1, min(100, int(tail or 40)))
+    rows = []
+    for unit in (WB_LOCAL, WB_CLOUD):
+        for line in journal_tail(unit, tail):
+            rows.append(f"{unit.split('.')[0]}: {line}"[:300])
+    return {"lines": rows[-tail:], "tail": tail}
+
+
 # ---------------------------------------------------------------- http
 
 
@@ -531,6 +612,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"key": value})
         if path == "/host/local-ai/status":
             return self.reply(200, local_ai_status())
+        if path == "/weekbackup/status":
+            return self.reply(200, weekbackup_state())
+        if path == "/weekbackup/logs":
+            return self.reply(200, weekbackup_logs(query.get("tail", ["40"])[0]))
         if path.startswith("/jobs/"):
             with jobs_lock:
                 job = jobs.get(path[len("/jobs/"):])
@@ -579,6 +664,10 @@ class Handler(BaseHTTPRequestHandler):
             if code != 200:
                 return self.reply(502, {"error": "omniroute rejected key deletion"})
             return self.reply(200, {"ok": True})
+        if len(parts) == 2 and parts[0] == "weekbackup" and parts[1] in ("local", "cloud", "verify"):
+            unit = {"local": WB_LOCAL, "cloud": WB_CLOUD, "verify": WB_VERIFY}[parts[1]]
+            job = start_action(unit, "start")
+            return self.reply(202, {"job_id": job["id"], "state": job["state"], "action": job["action"]})
         if path == "/wol/local-ai":
             if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", LOCAL_AI_MAC):
                 return self.reply(400, {"error": "MAC не задан"})
