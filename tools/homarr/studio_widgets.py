@@ -183,8 +183,74 @@ ACTIONS = """
    </ScrollArea>}
 </Stack>
 """
+LAB_TEMPLATE = """
+<Stack gap={4} p={6}>
+  <Group justify="space-between" gap={4} wrap="nowrap">
+    <Text fw={700} size="sm">AI Lab · Hermes</Text>
+    <RefreshButton size="xs" />
+  </Group>
+  {!status.status?.ok ? <Text size="xs" c={status.status?.loading ? "dimmed" : "red"}>{status.status?.loading ? "Загрузка…" : "lab-bridge недоступен"}</Text> : <Stack gap={4}>
+    <Group gap={4} wrap="nowrap">
+      <Badge size="xs" color={data.status.unit.active === "active" ? "teal" : "red"} variant="light">{data.status.unit.active} · {data.status.unit.sub}</Badge>
+      <Text size="xs">PID {data.status.unit.pid || "—"} · {data.status.unit.uptime} · v{data.status.version}</Text>
+    </Group>
+    <Group gap={4}>
+      {(data.status.profiles ?? []).map(name => <Badge key={name} size="xs" variant="outline">{name}</Badge>)}
+      <Text size="xs" c="dimmed">агентов {data.status.agents}</Text>
+    </Group>
+    <Group gap={4}>
+      <ActionButton requestId="restart" size="xs" variant="light">Перезапустить</ActionButton>
+      <ActionButton requestId="stop" size="xs" variant="subtle">Стоп</ActionButton>
+      <ActionButton requestId="start" size="xs" variant="subtle">Старт</ActionButton>
+      <SubFetch requestId="logs" trigger="manual" params={{tail: 100}} triggerContent={<Text size="xs">Журнал</Text>} triggerAriaLabel="Показать журнал">
+        {log => <ScrollArea h={110} type="auto"><Stack gap={0}>{(log.lines ?? []).map((line, i) => <Text key={i} size="xs" style={{overflowWrap:"anywhere"}}>{line}</Text>)}</Stack></ScrollArea>}
+      </SubFetch>
+    </Group>
+  </Stack>}
+</Stack>
+"""
+
+LAB_REQUESTS = {
+    "status": {"path": "/lab/hermes/status", "permission": "full", "cacheSeconds": 0},
+    "logs": {
+        "path": "/lab/hermes/logs",
+        "permission": "full",
+        "cacheSeconds": 0,
+        "trigger": "manual",
+        "query": {"tail": {"$param": "tail"}},
+    },
+    "restart": {
+        "kind": "action",
+        "permission": "full",
+        "method": "POST",
+        "path": "/lab/hermes/restart",
+        "confirmation": "Перезапустить Hermes? Активные ответы прервутся.",
+        "invalidates": ["status", "logs"],
+        "body": {},
+    },
+    "stop": {
+        "kind": "action",
+        "permission": "full",
+        "method": "POST",
+        "path": "/lab/hermes/stop",
+        "confirmation": "Остановить Hermes? Чат и Telegram перестанут отвечать.",
+        "invalidates": ["status", "logs"],
+        "body": {},
+    },
+    "start": {
+        "kind": "action",
+        "permission": "full",
+        "method": "POST",
+        "path": "/lab/hermes/start",
+        "confirmation": "Запустить Hermes?",
+        "invalidates": ["status", "logs"],
+        "body": {},
+    },
+}
+
 WIDGETS = [
     ("Студия · Контур", OVERVIEW, READ),
     ("Студия · Материал и задания", ACTIONS, QUEUE),
     ("Студия · viblearn", COURSE, STUDY),
+    ("AI Lab · Hermes", LAB_TEMPLATE, LAB_REQUESTS),
 ]

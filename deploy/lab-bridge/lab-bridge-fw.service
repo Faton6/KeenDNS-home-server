@@ -1,0 +1,12 @@
+[Unit]
+Description=Restrict lab-bridge port to the docker management subnet
+After=docker.service network-online.target
+Before=lab-bridge.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C INPUT ! -i lo -p tcp -d 172.30.0.1 --dport 8790 ! -s 172.30.0.0/24 -j DROP 2>/dev/null || iptables -I INPUT ! -i lo -p tcp -d 172.30.0.1 --dport 8790 ! -s 172.30.0.0/24 -j DROP'
+
+[Install]
+WantedBy=multi-user.target

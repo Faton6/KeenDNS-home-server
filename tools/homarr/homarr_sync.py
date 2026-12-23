@@ -119,7 +119,7 @@ for i in b["items"]:
         assert i["integrationIds"] == [
             x["id"] for x in integrations() if x["kind"] == "ical" and x["name"] == "Студия · План"
         ]
-assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar") for i in b["items"])
+assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe") for i in b["items"])
 os.umask(0o077)
 if sys.argv[1] == "--check":
     print("ACL and preview checked. No board mutation.")
@@ -267,15 +267,18 @@ ids.append(
     )
 )
 ids.append(placed("immich-serverStats")["id"])
+chat = placed("iframe")
+assert chat and chat["options"].get("embedUrl") == "http://192.168.1.100:7576"
+ids.append(chat["id"])
 b = home()
 assert len(ids) == len(b["items"]) and {i["id"] for i in b["items"]} == set(ids)
 assert len(b["layouts"]) == 2
 for layout in b["layouts"]:
     assert layout["columnCount"] in (12, 3)
     targets = (
-        [(0, 0, 7, 3), (7, 0, 5, 3), (0, 3, 5, 2), (5, 3, 4, 2), (9, 3, 3, 2)]
+        [(0, 0, 7, 3), (7, 0, 5, 3), (0, 3, 5, 2), (6, 5, 6, 3), (5, 3, 4, 2), (9, 3, 3, 2), (0, 5, 6, 5)]
         if layout["columnCount"] == 12
-        else [(0, 0, 3, 3), (0, 3, 3, 3), (0, 6, 3, 2), (0, 8, 3, 2), (0, 10, 3, 2)]
+        else [(0, 0, 3, 3), (0, 3, 3, 3), (0, 6, 3, 2), (0, 17, 3, 3), (0, 8, 3, 2), (0, 10, 3, 2), (0, 12, 3, 5)]
     )
 
     def positions():
@@ -301,7 +304,7 @@ for layout in b["layouts"]:
 
     current = positions()
     base = max([12] + [row[1] + row[3] for row in current])
-    changed = [n for n in range(5) if current[n] != targets[n]]
+    changed = [n for n in range(len(targets)) if current[n] != targets[n]]
     for n in changed:
         move(n, 0, base + 2 * n, 3, 2)
     for n in changed:

@@ -1,0 +1,18 @@
+[Unit]
+Description=Home lab bridge (narrow host operations for the Home app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=homeagent
+Group=homeagent
+EnvironmentFile=/etc/lab-bridge.env
+ExecStart=/usr/bin/python3 /opt/lab-bridge/lab_bridge.py
+Restart=on-failure
+RestartSec=5
+ProtectSystem=full
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

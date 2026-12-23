@@ -25,6 +25,7 @@ services:
       - /etc/homeapp/api.env
     networks:
       - homeapp
+      - mgmt
     expose:
       - "8080"
     volumes:
@@ -53,3 +54,6 @@ networks:
   homeapp:
     name: homeapp
     driver: bridge
+  mgmt:
+    name: homeapp-mgmt
+    external: true
