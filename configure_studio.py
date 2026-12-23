@@ -14,7 +14,7 @@ def address(raw, https=True):
     _=parsed.port
     return url
 
-def configure(path, origin, ask=input):
+def configure(path, origin, ask=input, manager=False):
     origin=address(origin)
     lines=path.read_text().splitlines()
     def set_value(key,value,old=None):
@@ -26,6 +26,8 @@ def configure(path, origin, ask=input):
         lines.append(key+"="+value)
     set_value("PUBLIC_URL",origin)
     set_value("PUSH_CONTACT",origin,[""])
+    if manager:
+        set_value("STUDIO_MANAGER_ALERTS","1")
     set_value("CLOUD_CHECK","http://nextcloud/status.php",["","http://host.docker.internal:8081/status.php"])
     set_value("OFFICE_CHECK","https://collabora:9980/hosting/discovery",[""])
     for key,name,secure in (("IMMICH_LINK","Immich",False),("CLOUD_LINK","Nextcloud",False),
@@ -46,6 +48,9 @@ def configure(path, origin, ask=input):
     os.replace(out.name,path)
 
 if __name__=="__main__":
-    try:configure(Path("hub/hub.env"),sys.argv[1])
+    try:
+        use_manager=sys.argv[1:2]==["--manager"]
+        configure(Path("hub/hub.env"),sys.argv[2] if use_manager else sys.argv[1],
+                  ask=(lambda _: "") if use_manager else input,manager=use_manager)
     except (ValueError,EOFError,IndexError):
         sys.exit("Проверьте адреса. Для Studio и Gateway нужен HTTPS без пути. Изменения не сохранены.")

@@ -54,7 +54,12 @@ def alerts():
     with lock:
         if env("ALERT_BOT") and env("ALERT_OWNER"):
             return env("ALERT_BOT"), env("ALERT_OWNER")
-        return env("TG_BOT"), env("TG_OWNER")
+        if env("TG_BOT") or env("TG_OWNER"):
+            return env("TG_BOT"), env("TG_OWNER")
+        owner=env("MANAGER_OWNER","")
+        if re.fullmatch(r"[1-9][0-9]{0,18}",owner) and env("MANAGER_BOT"):
+            return env("MANAGER_BOT"), owner
+        return None,None
 
 def paired(auth):
     with lock:

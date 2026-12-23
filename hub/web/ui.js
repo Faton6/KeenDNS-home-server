@@ -54,7 +54,7 @@ function render(){
  if(!page)html+=`<section class="hero"><div><b>${active.filter(p=>p.state==='review').length}</b>На проверке</div><div><b>${active.filter(p=>p.state==='scheduled').length}</b>В плане</div><div><b>${active.filter(p=>p.kind==='media').length}</b>Instagram</div>${btn('collect','Собрать из Immich')}</section><h2>Очередь публикаций</h2>`
  if(page===1||page===2)html+=`<p class="padded">Еженедельная подготовка · ${schedule(page===1?'research':'media')} · ${esc(data.zone)}</p>`
  html+=`<div class="grid">${list.map(card).join('')||'<article>Здесь пока нет публикаций.</article>'}</div>`
- if(page!==3&&data.jobs.length)html+='<h2>Последние задания</h2>'+data.jobs.filter(j=>!page||j.kind===(page===1?'research':'media')).slice(0,6).map(j=>`<div class="row line"><span>${j.kind==='media'?'Instagram':'Исследования'} · №${j.id}</span><small>${esc(({running:'Подготовка…',queued:'В очереди',done:'Готово'})[j.status]||j.status)}</small>${['done','queued','running'].includes(j.status)?'':btn('retry','Повторить','soft',j.id)}</div>`).join('')
+ if(page!==3&&data.jobs.length)html+='<h2>Последние задания</h2>'+data.jobs.filter(j=>!page||j.kind===(page===1?'research':'media')).slice(0,6).map(j=>`<div class="row line"><span>${j.kind==='media'?'Instagram':'Исследования'} · №${j.id}</span><small>${esc(({running:(j.kind==='media'&&j.note)||'Подготовка…',queued:'В очереди',done:'Готово'})[j.status]||j.status)}</small>${['done','queued','running'].includes(j.status)?'':btn('retry','Повторить','soft',j.id)}</div>`).join('')
  if(!page)html+='<h2>Домашние сервисы</h2>'+services()
  }
  $('#view').innerHTML=html

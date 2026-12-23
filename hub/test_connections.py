@@ -64,6 +64,20 @@ class Connections(unittest.TestCase):
             self.assertEqual(call.call_args.kwargs["json"]["chat_id"],"7")
         self.assertFalse(publish.configured()["tg"])
 
+    def test_manager_notifications_only(self):
+        import jobs
+        with patch.dict(os.environ,{"MANAGER_BOT":"1:mock","MANAGER_OWNER":"7"}):
+            self.assertEqual(c.alerts(),("1:mock","7"))
+            self.assertFalse(publish.configured()["tg"])
+            os.environ["MANAGER_OWNER"]="-100"
+            self.assertEqual(c.alerts(),(None,None))
+            os.environ.update(TG_BOT="1:mock",TG_OWNER="7")
+            with patch.object(jobs,"telegram") as api:
+                jobs.bot()
+                api.assert_not_called()
+            c.update({"ALERT_BOT":"2:mock","ALERT_OWNER":"9"})
+            self.assertEqual(c.alerts(),("2:mock","9"))
+
     def test_checks(self):
         c.update({"DEEPSEEK_API_KEY":"private","IMMICH_KEY":"private","ALERT_BOT":"1:mock","ALERT_OWNER":"7"})
         def fake(method,url,**kwargs):

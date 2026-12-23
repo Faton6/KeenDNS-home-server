@@ -1,0 +1,6 @@
+# Opt-in overlay for the home manager's existing notification bot.
+services:
+  studio:
+    environment:
+      MANAGER_BOT: ${TELEGRAM_TOKEN:?Set TELEGRAM_TOKEN in the project .env}
+      MANAGER_OWNER: ${TELEGRAM_CHAT_ID:?Set TELEGRAM_CHAT_ID in the project .env}

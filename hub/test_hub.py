@@ -82,7 +82,9 @@ class Studio(unittest.TestCase):
         second=Mock()
         second.json.return_value={"assets":{"items":[b],"nextPage":None}}
         with patch.object(sources,"immich",side_effect=[first,second]) as get:
-            items=sources.candidates(set())
+            progress=[]
+            items=sources.candidates(set(),progress.append)
+            self.assertEqual(progress[-1],"Просмотрено в Immich · 4")
             self.assertEqual([x["id"] for _,_,g in items for x in g],["first","second"])
             self.assertNotIn("isFavorite",get.call_args.kwargs["json"])
     def test_job(self):

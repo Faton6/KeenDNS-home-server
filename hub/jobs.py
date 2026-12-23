@@ -135,13 +135,19 @@ def generate():
             d=research(job["note"],[p.get("source") or p["title"] for p in archive])
             with db() as c:add(c,kind,d)
         else:
-            choices=candidates({a for p in archive for a in p.get("assets",[])})
+            def progress(note):
+                with db() as c:c.execute("update jobs set note=? where id=?",(note,job["id"]))
+            progress("Чтение ленты Immich")
+            choices=candidates({a for p in archive for a in p.get("assets",[])},progress)
             if not choices:status="Нет новых подходящих кадров"
-            for day,video,items in choices:
+            for position,(day,video,items) in enumerate(choices,1):
+                progress(f"Обработка подборки {position} из {len(choices)}")
                 try:
                     d=assemble(day,video,items)
                     with db() as c:add(c,kind,d)
-                except Exception as exc:status="Сбой обработки медиа · "+type(exc).__name__
+                except Exception as exc:
+                    reasons={"download":"Проверьте доступ к оригиналам Immich","size":"Файл больше 600 МБ","empty":"Пустой результат FFmpeg"}
+                    status=reasons.get(str(exc),"Сбой обработки медиа · "+type(exc).__name__)
     except Exception as e:
         status=("Проверьте Hermes и источник" if kind=="research" else "Проверьте Immich и ключ")+" · "+type(e).__name__
         if getattr(e,"response",None) is not None:status+=" HTTP "+str(e.response.status_code)
@@ -149,7 +155,7 @@ def generate():
     notify(("Черновики готовы" if status=="done" else status)+" · "+kind)
 
 def bot():
-    if not env("TG_OWNER") or not env("TG_BOT"):return
+    if not env("TG_OWNER") or not env("TG_BOT") or env("TG_BOT")==env("MANAGER_BOT"):return
     with db() as c:offset=setting(c,"offset",0)
     for u in telegram("getUpdates",offset=offset,timeout=0,allowed_updates=["message"]):
         m=u.get("message",{})

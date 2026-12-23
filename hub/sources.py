@@ -74,30 +74,36 @@ def immich(path,**kw):
         env("IMMICH_URL","http://immich-server:2283").rstrip("/")+"/api/"+path,
         headers={"x-api-key":env("IMMICH_KEY","")},timeout=100,allow_redirects=False,**kw)
 
-def candidates(used):
+def timeline(progress):
     if not env("IMMICH_KEY"): raise ValueError("Immich")
     album=env("IMMICH_ALBUM")
     if album:
         if not re.fullmatch("[a-fA-F0-9-]+",album): raise ValueError("album")
         res=immich("albums/"+album)
         res.raise_for_status()
-        items=res.json()["assets"]
+        yield from res.json()["assets"]
     else:
         body={"size":200,"page":1,"order":"desc","visibility":"timeline","withExif":True}
         if env("SCOPE","timeline")!="timeline": body["isFavorite"]=True
-        items=[]
+        scanned=0
         pages=set()
         while body["page"] not in pages:
             pages.add(body["page"])
             res=immich("search/metadata",json=body)
             res.raise_for_status()
             batch=res.json()["assets"]
-            items.extend(batch["items"])
+            scanned+=len(batch["items"])
+            if len(pages)==1 or len(pages)%10==0 or not batch.get("nextPage"):
+                progress(f"Просмотрено в Immich · {scanned}")
+            yield from batch["items"]
             if not batch.get("nextPage"):break
             body["page"]=int(batch["nextPage"])
+
+def candidates(used,progress=lambda _:None):
+    album=env("IMMICH_ALBUM")
     days=defaultdict(list)
     seen=set(used)
-    for a in items:
+    for a in timeline(progress):
         i=a["id"]
         if not re.fullmatch(r"[a-zA-Z0-9-]+",i) or i in seen: continue
         if a.get("isVisible") is False or a.get("isHidden"):continue
@@ -110,7 +116,9 @@ def candidates(used):
                 if sum(float(v)*60**n for n,v in enumerate(reversed(a["duration"].split(":"))))<3:continue
             except ValueError:continue
         day=(a.get("localDateTime") or a["fileCreatedAt"])[:10]
-        days[day].append(a)
+        info=a.get("exifInfo") or {}
+        days[day].append(dict(id=i,type=a["type"],fileCreatedAt=a.get("localDateTime") or a["fileCreatedAt"],
+            isFavorite=a.get("isFavorite"),exifInfo={k:info.get(k) for k in ("exifImageWidth","exifImageHeight")}))
         seen.add(i)
     choices=[]
     for typ,limit,count in [("IMAGE",5,2),("VIDEO",1,1)]:
