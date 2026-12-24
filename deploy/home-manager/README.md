@@ -40,8 +40,8 @@
 
 ## Прокси до Telegram (обязательно на этом сервере)
 
-Сервер не ходит в api.telegram.org напрямую — в  задан
- (тот же локальный socks, что у tg-shell-bot).
-В venv нужны extras:  и  (socksio + PySocks).
-В коде прокси ставится и на , и на polling: 
-(иначе getUpdates идёт напрямую и падает по TimedOut).  тоже идёт через прокси.
+Сервер не ходит в api.telegram.org напрямую — в `/etc/home-manager.env` задан
+`TELEGRAM_PROXY=socks5://127.0.0.1:1080` (тот же локальный socks, что у tg-shell-bot).
+В venv нужны extras: `python-telegram-bot[socks]` и `requests[socks]` (socksio + PySocks).
+В коде прокси ставится и на `Bot.request`, и на polling: `builder.proxy(...).get_updates_proxy(...)`
+(иначе getUpdates идёт напрямую и падает по TimedOut). `send_telegram` тоже идёт через прокси.
