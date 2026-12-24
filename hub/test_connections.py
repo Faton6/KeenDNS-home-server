@@ -92,3 +92,83 @@ class Connections(unittest.TestCase):
             self.assertTrue(all(x.args[1].endswith(("/getChat","/models","/metadata","/ping","/status.php","/discovery")) for x in calls.call_args_list))
             self.assertEqual(list(results.values()).count("Доступно"),6)
             self.assertNotIn("private",str(results))
+
+    def test_group_storage_and_redaction(self):
+        def read(cookie):
+            status=[]
+            body=server.app({"PATH_INFO":"/connections","REQUEST_METHOD":"GET","HTTP_COOKIE":cookie},
+                lambda result,headers:status.append(result[:3]))
+            return status[0],b"".join(body)
+        self.assertEqual(read("")[0],"401")
+        req=dict(password="a"*20,action="saveKeys",values={"DEEPSEEK_API_KEY":"fixture-secret","DEEPSEEK_MODEL":"model-2"})
+        self.assertEqual(self.post(req)[0],"200")
+        status,body=read("hub=test")
+        self.assertEqual(status,"200")
+        self.assertNotIn(b"fixture-secret",body)
+        self.assertIn(b"model-2",body)
+        self.assertEqual(self.post(dict(req,values={"ALERT_OWNER":"9"}))[0],"422")
+        self.assertEqual(self.post(dict(req,values={"HERMES_URL":"https://other.invalid"}))[0],"422")
+        self.assertEqual(self.post(dict(req,values={"IMMICH_KEY":"media-secret"}))[0],"200")
+        self.assertEqual(self.post(dict(req,action="resetKeys",values={k:None for k in req["values"]}))[0],"200")
+        self.assertEqual(os.getenv("IMMICH_KEY"),"media-secret")
+        self.assertNotIn("DEEPSEEK_MODEL",os.environ)
+
+    def test_publication_accounts(self):
+        import jobs
+        with patch.object(jobs,"DATA",c.file.parent):
+            jobs.init()
+            old=jobs.context()
+            self.assertEqual(self.post(dict(password="a"*20,values={"IG_TOKEN":"secret"}))[0],"422")
+            values={"TG_CHANNEL":"@sample","TG_PUBLISH_BOT":"123:example","X_TOKEN":"secret",
+                    "LI_PERSON":"urn:li:person:sample","LI_TOKEN":"secret","IG_TOKEN":"secret","IG_ACCOUNT":"123"}
+            self.assertEqual(self.post(dict(password="a"*20,values=values))[0],"200")
+            self.assertTrue(all(publish.configured().values()))
+            self.assertNotEqual(old,jobs.context())
+            self.assertEqual(c.alerts(),(None,None))
+            self.assertFalse(os.getenv("TG_BOT"))
+            for group in c.describe()["groups"]:
+                for field in group["items"]:
+                    if field["secret"]:self.assertEqual(field["value"],"")
+            with jobs.db() as db:db.execute("update posts set state='sending'")
+            self.assertEqual(self.post(dict(password="a"*20,values={"X_TOKEN":"changed"}))[0],"409")
+            self.assertEqual(os.getenv("X_TOKEN"),"secret")
+
+    def test_gateway_socket(self):
+        import socket, socketserver, threading, sources
+        from http.server import BaseHTTPRequestHandler
+        if not hasattr(socket,"AF_UNIX"):self.skipTest("Unix sockets required")
+        seen=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*a):pass
+            def handle_request(self):
+                seen.append((self.command,self.path,self.headers.get("Authorization")))
+                self.rfile.read(int(self.headers.get("Content-Length",0)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"data":[{"id":"hermes-agent"}],"choices":[{"message":{"content":"ok"}}]}')
+            do_GET=do_POST=handle_request
+        address=str(c.file.parent/"gateway.sock")
+        os.environ["HERMES_SOCKET"]=address
+        c.update({"HERMES_KEY":"test-only"})
+        with socketserver.UnixStreamServer(address,Handler) as local:
+            worker=threading.Thread(target=local.serve_forever,daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(c.check_gateway(),"Доступно")
+                self.assertEqual(sources.model("fixture"),"ok")
+            finally:
+                local.shutdown()
+                worker.join()
+        self.assertEqual(seen,[("GET","/v1/models","Bearer test-only"),
+                               ("POST","/v1/chat/completions","Bearer test-only")])
+        self.assertEqual(c.check_gateway(),"Нет связи с Gateway")
+
+    def test_bad_password_leaves_session(self):
+        req=dict(password="bad",action="saveKeys",values={"IMMICH_KEY":"test"})
+        self.assertEqual(self.post(req)[0],"401")
+        self.assertEqual(self.post(dict(req,password="a"*20))[0],"200")
+        self.assertEqual(c.origin(),"https://studio.example")
+        with patch.dict(os.environ,PUBLIC_URL="https://studio.example:443/"):
+            self.assertEqual(c.origin(),"https://studio.example")
+        with patch.dict(os.environ,PUBLIC_URL="https://user:example@studio.example"):
+            self.assertEqual(c.origin(),"")

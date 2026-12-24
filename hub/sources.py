@@ -19,14 +19,42 @@ def json_call(method,url,**kw):
 def bearer(token):
     return {"Authorization":"Bearer "+token}
 
+def gateway_configured():
+    return bool(env("HERMES_SOCKET") or env("HERMES_URL"))
+
+def gateway(path, payload=None, timeout=5):
+    """The socket, if specified, is authoritative. Never fall back with the key."""
+    if path not in ("/v1/models", "/v1/chat/completions") or not env("HERMES_KEY"):
+        raise ValueError("Hermes")
+    headers=bearer(env("HERMES_KEY"))
+    method="POST" if payload is not None else "GET"
+    address=env("HERMES_SOCKET")
+    if not address:
+        if not env("HERMES_URL"):raise ValueError("Hermes")
+        return json_call(method,env("HERMES_URL").rstrip("/")+path,
+                         headers=headers,timeout=timeout,json=payload)
+    import http.client, socket
+    conn=http.client.HTTPConnection("127.0.0.1",8642,timeout=timeout)
+    try:
+        conn.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        conn.sock.settimeout(timeout)
+        conn.sock.connect(address)
+        headers["Content-Type"]="application/json"
+        headers["Connection"]="close"
+        conn.request(method,path,body=json.dumps(payload).encode() if payload is not None else None,headers=headers)
+        with conn.getresponse() as response:
+            if response.status!=200:raise ValueError("HTTP "+str(response.status))
+            return json.loads(response.read(4*1024*1024))
+    finally:
+        conn.close()
+
 def model(prompt,images=None):
     if images:
         out=json_call("POST",env("VISION_URL").rstrip("/")+"/api/generate",timeout=240,json={
             "model":env("VISION_MODEL","gemma3:4b"),"stream":False,"prompt":prompt,"images":images})
         return out["response"].strip()
-    out=json_call("POST",env("HERMES_URL").rstrip("/")+"/v1/chat/completions",
-        headers=bearer(env("HERMES_KEY","")),timeout=300,
-        json={"model":env("HERMES_MODEL","hermes-agent"),"messages":[{"role":"user","content":prompt}]})
+    out=gateway("/v1/chat/completions",timeout=300,
+        payload={"model":env("HERMES_MODEL","hermes-agent"),"messages":[{"role":"user","content":prompt}]})
     return out["choices"][0]["message"]["content"].strip()
 
 def paper_id(url):
@@ -47,7 +75,7 @@ def paper_id(url):
 def research(note,history):
     if note=="/first":
         return json.loads((ROOT/"first.json").read_text(encoding="utf8"))
-    if not env("HERMES_URL"): raise ValueError("Hermes")
+    if not gateway_configured(): raise ValueError("Hermes")
     kind={"project":"проект","win":"достижение"}.get(note.lstrip("/").split(" ")[0],"статья")
     prompt=(ROOT/"brief.md").read_text(encoding="utf8")+"\n"+json.dumps({
         "рубрика":kind,"дата":str(datetime.now(UTC).date()),"материал":note,

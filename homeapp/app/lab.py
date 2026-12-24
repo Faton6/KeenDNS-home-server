@@ -159,6 +159,8 @@ class OrbitChange(Strict):
     priority: int = Field(1, ge=1, le=999)
     services: list[str] = Field(default_factory=list)
     domains: list[str] = Field(default_factory=list)
+    networks: dict[str, list[str]] | None = None
+    readings: dict[int, float] | None = None
     modern: bool = False
 
 
@@ -286,9 +288,9 @@ async def orbit_rules(body: OrbitRules):
     state = await _orbit("GET", "/api")
     known = set((state.get("services") or {}).keys())
     services = [s.strip() for s in body.services.split(",") if s.strip()]
-    if not services or not set(services) <= known:
+    if not set(services) <= known:
         raise HTTPException(422, "unknown service")
-    domains = [d.strip() for d in body.domains.splitlines() if d.strip()]
+    domains = [d.strip() for d in re.split(r"[\s,;]+", body.domains) if d.strip()]
     modern = body.modern in ("1", "true", "on", "yes")
     return await _orbit("POST", "/api", {"action": "rules", "services": services, "domains": domains, "modern": modern})
 

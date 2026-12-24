@@ -52,12 +52,12 @@ async def secure(request, call_next):
 
 @app.get("/", dependencies=[Depends(owner)])
 async def index():
-    return HTMLResponse(Path(__file__).with_name("orbit.html").read_text())
+    return HTMLResponse(Path(__file__).with_name("orbit.html").read_text(encoding="utf-8"))
 
 
 @app.get("/client.js")
 async def script():
-    return Response(Path(__file__).with_name("orbit.js").read_text(), media_type="text/javascript")
+    return Response(Path(__file__).with_name("orbit.js").read_text(encoding="utf-8"), media_type="text/javascript")
 
 
 async def _orbit(method, path, body=None):
@@ -70,7 +70,13 @@ async def _orbit(method, path, body=None):
     except httpx.HTTPError:
         raise HTTPException(502, "orbit unreachable") from None
     if r.status_code == 400:
-        raise HTTPException(400, "orbit rejected the change")
+        try:
+            detail = r.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        raise HTTPException(400, detail if isinstance(detail, str) else "Проверьте параметры")
+    if r.status_code == 422:
+        raise HTTPException(422, "Проверьте формат полей, приоритет и лимит")
     if r.status_code == 404:
         raise HTTPException(404, "orbit: not found")
     if r.status_code >= 400:

@@ -74,8 +74,55 @@ async function test(browser,width){
  await page.close()
  console.log('OK',width)
 }
+async function testConnections(browser){
+ const page=await browser.newPage({viewport:{width:360,height:780},serviceWorkers:'block'})
+ page.setDefaultTimeout(4500)
+ const errors=[],writes=[]
+ page.on('pageerror',err=>errors.push(err.message))
+ const item=(key,secret)=>({key,secret,value:'',overridden:false,configured:false})
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url())
+  assert.equal(url.hostname,'studio.invalid')
+  if(['/', '/ui.js','/ui.css','/study.js','/study.css'].includes(url.pathname)){
+   return route.fulfill({path:path.join(__dirname,'web',url.pathname==='/'?'index.html':url.pathname)})
+  }
+  if(url.pathname==='/entry')return route.fulfill({json:{origin:'https://studio.invalid'}})
+  if(url.pathname==='/state')return route.fulfill({json:{publicUrl:'https://studio.invalid',posts:[],
+    links:[],page:1,pages:1,jobs:[],configured:{},channels:{},research:[0,0],media:[0,0],zone:'UTC',integrations:{}}})
+  if(url.pathname==='/connections'){
+   if(req.method()==='GET')return route.fulfill({json:{groups:[
+    {title:'DeepSeek',items:[item('DEEPSEEK_API_KEY',true)]},
+    {title:'Hermes',items:[item('HERMES_KEY',true),item('HERMES_MODEL',false)]}
+   ]}})
+   const body=req.postDataJSON()
+   if(body.password!=='fixture')return route.fulfill({status:401})
+   writes.push(body.values)
+   return route.fulfill({json:{ok:true}})
+  }
+  return route.fulfill({status:404})
+ })
+ const el=s=>page.locator(s)
+ await page.goto('http://studio.invalid/')
+ await el('#secureLink').click()
+ await el('[data-a=connect]').click()
+ await el('#serviceChoice').selectOption('1')
+ await el('#reauth').fill('bad')
+ await el('[data-setting=HERMES_KEY]').fill('fixture-key')
+ await el('[data-setting=HERMES_MODEL]').fill('hermes-agent')
+ await el('[data-a=saveKeys]:visible').click()
+ await el('#toast').filter({hasText:'Неверный пароль подтверждения'}).waitFor()
+ assert.equal(await el('[data-setting=HERMES_KEY]').inputValue(),'fixture-key')
+ assert.equal(await el('dialog').evaluate(e=>e.scrollWidth-e.clientWidth),0)
+ await el('#reauth').fill('fixture')
+ await el('[data-a=saveKeys]:visible').click()
+ await el('#toast').filter({hasText:'Подключение сохранено'}).waitFor()
+ assert.deepEqual(writes,[{HERMES_KEY:'fixture-key',HERMES_MODEL:'hermes-agent'}])
+ assert.deepEqual(errors,[])
+ await page.close()
+ console.log('OK connections')
+}
 ;(async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM})
- try{for(const width of [360,390,768,1440])await test(browser,width)}
+ try{await testConnections(browser);for(const width of [360,390,768,1440])await test(browser,width)}
  finally{await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1})

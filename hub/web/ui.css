@@ -42,3 +42,9 @@ button:disabled,.btn[aria-disabled=true]{opacity:.56;cursor:not-allowed}
  .shots>div{min-width:92%}
  .shots .row{min-width:0;flex-wrap:wrap}
 }
+
+#secureEntry{width:min(440px,92vw);margin:14vh auto;padding:24px}
+#secureEntry p{margin:16px 0}
+#dialog fieldset{margin:22px 0 0;padding:16px;border:1px solid #cdd7cf;border-radius:12px;min-width:0}
+#dialog legend{font-weight:600;overflow-wrap:anywhere;max-width:100%}
+#dialog label small{font-weight:400}

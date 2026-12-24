@@ -3,8 +3,12 @@ import hmac, connections
 from urllib.parse import urlparse
 import mimetypes
 
+def publication_bot():
+    return env("TG_PUBLISH_BOT") or env("TG_BOT")
+
 def telegram(method,**body):
-    res=json_call("POST","https://api.telegram.org/bot"+env("TG_BOT")+"/"+method,json=body)
+    token=publication_bot() if method=="sendMessage" else env("TG_BOT")
+    res=json_call("POST","https://api.telegram.org/bot"+token+"/"+method,json=body)
     if not res["ok"]:raise ValueError("telegram")
     return res["result"]
 
@@ -24,7 +28,7 @@ def media_url(name):
     return env("PUBLIC_URL").rstrip("/")+f"/delivery/{expiry}/{ticket(name,expiry)}/{name}"
 
 def configured():
-    return {"tg":bool(env("TG_BOT") and env("TG_CHANNEL")),
+    return {"tg":bool(publication_bot() and env("TG_CHANNEL")),
             "x":bool(env("X_TOKEN")),"li":bool(env("LI_TOKEN") and env("LI_PERSON")),
             "ig":bool(env("IG_TOKEN") and env("IG_ACCOUNT") and env("PUBLIC_URL","").startswith("https://"))}
 

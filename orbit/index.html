@@ -105,7 +105,7 @@ function render(n){
  if(n===2)html+='<p>HTTPS-источники обновляются каждые 12 часов. На LTE первыми проверяются безлимитные провайдеры.</p>'+sources
  if(n===3)html+=`<div class="panel"><h2>Сервисы через VPN</h2><p>Остальной трафик идёт напрямую. При недоступности всех цепочек выбранные сервисы также переходят на прямое соединение.</p>
  <div class="grid">${Object.entries(services).map(([k,v])=>`<label class="toggle">${v}<input type="checkbox" data-service value="${k}" ${enabled.includes(k)?'checked':''}></label>`).join('')}</div>
- <label>Дополнительные домены<textarea id="domains" placeholder="example.org">${esc(domains.join('\n'))}</textarea></label>
+ <label>Домены, IP и подсети CIDR<textarea id="domains" placeholder="example.org, 192.0.2.0/24">${esc(domains.join('\n'))}</textarea></label>
  <label class="toggle">Новый формат Xray с плоскими настройками VLESS<input type="checkbox" id="modern" ${modern?'checked':''}></label>
  <p>Оставьте выключенным для версий Happ с форматом vnext. Изменения вступят в силу после обновления подписки и переподключения.</p>
  <button class="primary" onclick="rules()">Сохранить</button></div>`

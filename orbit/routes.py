@@ -7,14 +7,79 @@ import uuid
 from copy import deepcopy
 from urllib.parse import urlsplit, parse_qsl, unquote
 
-SERVICES = {"telegram":"Telegram", "instagram":"Instagram", "youtube":"YouTube",
-            "discord":"Discord", "openai":"ChatGPT"}
+SERVICES = {
+    "telegram": "Telegram", "instagram": "Instagram", "youtube": "YouTube",
+    "discord": "Discord", "openai": "ChatGPT", "whatsapp": "WhatsApp",
+    "netflix": "Netflix", "twitter": "X / Twitter", "spotify": "Spotify",
+    "twitch": "Twitch", "github": "GitHub", "tiktok": "TikTok",
+    "reddit": "Reddit", "facebook": "Facebook",
+}
+
+SHARED = {"youtube": "google", "instagram": "facebook", "whatsapp": "facebook", "facebook": "facebook"}
+DEDICATED = {"telegram": "telegram", "twitter": "twitter", "netflix": "netflix"}
+
+
+def normalize_routes(values, *, networks_only=False, service=None):
+    """Keep the original API's list format but distinguish IPs from domain suffixes."""
+    result = {}
+    for value in re.split(r"[\s,;]+", "\n".join(values).strip()):
+        if not value:
+            continue
+        item = value.lower()
+        if item.startswith("geoip:"):
+            if service in SHARED and item == "geoip:" + SHARED[service]:
+                result[item] = None
+                continue
+            raise ValueError("Для этой группы нет такого набора GeoIP")
+        if item.startswith(("https://", "http://")):
+            try:
+                url = urlsplit(item)
+                if url.username is not None or not url.hostname:
+                    raise ValueError
+                item = url.hostname
+            except ValueError:
+                raise ValueError("Некорректный адрес сайта") from None
+        try:
+            if "/" in item:
+                # Reject host bits rather than silently expanding an ambiguous prefix.
+                item = str(ipaddress.ip_network(item, strict=True))
+            elif ":" in item or re.fullmatch(r"[0-9.]+",item):
+                if "%" in item:
+                    raise ValueError
+                item = str(ipaddress.ip_address(item))
+            elif networks_only:
+                raise ValueError
+            else:
+                item = item.removeprefix("domain:").removeprefix("*.").rstrip(".")
+                item = hostname(item.encode("idna").decode("ascii"))
+        except (ValueError, UnicodeError):
+            raise ValueError(f"Проверьте адрес «{item[:65]}». Для CIDR укажите начало сети, например 192.0.2.0/24.") from None
+        result[item] = None
+        if len(result) > 2048:
+            raise ValueError("Допустимо до 2048 адресов в списке")
+    return list(result)
+
+
+def route_targets(services, domains, networks):
+    sites = ["geosite:" + name for name in services]
+    ips = ["geoip:" + DEDICATED[name] for name in services if name in DEDICATED]
+    for name in services:
+        ips.extend(networks.get(name, []))
+    for value in domains:
+        try:
+            ipaddress.ip_network(value)
+        except ValueError:
+            sites.append("domain:" + value)
+        else:
+            ips.append(value)
+    return list(dict.fromkeys(sites)), list(dict.fromkeys(ips))
+
 
 def hostname(value):
     try:
         addr = ipaddress.ip_address(value)
     except ValueError:
-        if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value.lower()):
+        if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])", value.lower()):
             raise ValueError("Неверное доменное имя")
         return value.lower()
     if not addr.is_global or addr.is_multicast:
@@ -62,6 +127,7 @@ def feed(text, group):
     skipped=0
     current=group
     for line in text.splitlines():
+        line = line.strip()
         if not line.startswith("vless://"):
             continue
         name=unquote(line.partition("#")[2]).strip().lower()
@@ -97,7 +163,7 @@ def eligible(providers, usage, count, user, mode):
         if pool:
             yield p["id"],pool
 
-def build(exit_node, pools, services, domains, mobile):
+def build(exit_node, pools, services, domains, mobile, networks=None):
     direct={"tag":"direct","protocol":"freedom"}
     out=[direct]
     rules=[]
@@ -123,11 +189,11 @@ def build(exit_node, pools, services, domains, mobile):
         balancers.append({"tag":prefix,"selector":[prefix],"strategy":{"type":"leastPing"},"fallbackTag":fallback})
         if index:
             rules.append({"type":"field","inboundTag":[f"next-{index}"],"balancerTag":prefix})
-    sites=["geosite:"+s for s in services]+["domain:"+s for s in domains]
+    sites, ips = route_targets(services, domains, networks or {})
     if sites:
         rules.append({"type":"field","domain":sites,"balancerTag":tags[0]})
-    if "telegram" in services:
-        rules.append({"type":"field","ip":["geoip:telegram"],"balancerTag":tags[0]})
+    if ips:
+        rules.append({"type":"field","ip":ips,"balancerTag":tags[0]})
     rules.append({"type":"field","network":"tcp,udp","outboundTag":"direct"})
     return {"remarks":"Мобильный · only Mobile" if mobile else "Домашний",
             "log":{"loglevel":"warning"},

@@ -1,5 +1,5 @@
 from sources import *
-from publish import publish,notify,configured,telegram
+from publish import publish,notify,configured,telegram,publication_bot
 import sqlite3,threading,contextlib
 from zoneinfo import ZoneInfo
 try: TZ=ZoneInfo(env("TZ","Europe/Istanbul"))
@@ -44,7 +44,7 @@ def enqueue(c,kind,note="",stamp=None):
         if duplicate:return
     c.execute("insert or ignore into jobs(kind,note,status,stamp) values(?,?,'queued',?)",(kind,note[:7000],stamp))
 def context():
-    return hashlib.sha256(dump([env(k) for k in ("LIVE","TG_BOT","TG_CHANNEL","X_TOKEN","LI_TOKEN","LI_PERSON","IG_TOKEN","IG_ACCOUNT","PUBLIC_URL")]).encode()).hexdigest()
+    return hashlib.sha256(dump([publication_bot() if k=="TG_BOT" else env(k) for k in ("LIVE","TG_BOT","TG_CHANNEL","X_TOKEN","LI_TOKEN","LI_PERSON","IG_TOKEN","IG_ACCOUNT","PUBLIC_URL")]).encode()).hexdigest()
 
 def action(req):
     op=req["action"]

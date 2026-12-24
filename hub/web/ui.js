@@ -1,5 +1,5 @@
 const $=q=>document.querySelector(q), dlg=$('#dialog'), names={tg:'Telegram',x:'X',li:'LinkedIn',ig:'Instagram'}
-let data,page=location.hash.startsWith('#study')?6:0,timer,files=[],previous='',busy=false
+let data,page=location.hash.startsWith('#study')?6:location.hash==='#settings'?5:0,timer,files=[],previous='',busy=false
 const pages=['Обзор','Исследования','Instagram','Архив','Сервисы','Настройки','viblearn']
 const states={review:'На проверке',scheduled:'Запланировано',sending:'Отправка',test:'Репетиция',posted:'Опубликовано',rejected:'Отложено',unknown:'Проверьте профиль',checked:'Проверено вручную',exported:'Выгружено'}
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -23,12 +23,12 @@ function updateEditor(){
  if(save)save.disabled=!dirty
 }
 function requestClose(){
- if(!busy && (!hasChanges()||confirm('Закрыть без сохранения правок?')))close()
+ if(!busy && (!(hasChanges()||modifiedSettings())||confirm('Закрыть без сохранения правок?')))close()
 }
 dlg.oninput=updateEditor
 dlg.oncancel=e=>{e.preventDefault();requestClose()}
 window.addEventListener('beforeunload',e=>{
- if(hasChanges()||suspended){e.preventDefault();e.returnValue=''}
+ if(hasChanges()||suspended||modifiedSettings()){e.preventDefault();e.returnValue=''}
 })
 let suspended=false,sequence=0,listPage=1
 const sections=['active','research','media','archive']
@@ -36,6 +36,20 @@ let requestedPost=Number(location.hash.match(/^#post-(\d+)$/)?.[1])
 
 async function api(url,body){
  let r=await fetch('/'+url,body?{method:'POST',headers:{'X-Home':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ if(url==="connections"&&body){
+  if(r.status===401){
+   const session=await fetch('/connections')
+   if(session.ok)throw Error('Неверный пароль подтверждения. Повторите ввод.')
+  }
+  if(r.status===422){
+   const {field}=await r.json()
+   const input=Array.from(dlg.querySelectorAll('[data-setting]')).find(el=>el.dataset.setting===field)
+   input?.focus()
+   throw Error('Проверьте поле «'+(settingLabels[field]||'Параметры подключения')+'»')
+  }
+  if(r.status===409)throw Error('Идёт отправка. Повторите после её завершения.')
+  if(r.status===503)throw Error('Не удалось записать настройки. Проверьте права на /data.')
+ }
  if(r.status===401){
  if(hasChanges()){dlg.close();suspended=true}
  else if(!suspended)close()
@@ -93,7 +107,7 @@ function services(){return data.links.map(([n,u])=>`<div class="row line"><a tar
 function editLink(n='',u=''){return `<div class="row line"><input placeholder="Сервис" value="${esc(n)}"><input type="url" placeholder="https://…" value="${esc(u)}">${btn('remove','×','plain')}</div>`}
 function settings(){return `<h2>Подготовка черновиков</h2><p>Часовой пояс сервера · ${esc(data.zone)}. Время публикации выбирается при согласовании.</p>`+
 ['research','media'].map(k=>`<label>${k==='media'?'Instagram':'Исследования'}</label><div class="row" id="${k}"><select>${days.map((d,i)=>`<option value="${i}" ${data[k][0]===i?'selected':''}>${d}</option>`).join('')}</select><select>${Array.from({length:24},(_,i)=>`<option value="${i}" ${data[k][1]===i?'selected':''}>${i}:00</option>`).join('')}</select></div>`).join('')+
-`<h2>Домашние сервисы</h2><div id="links">${data.links.map(a=>editLink(...a)).join('')}</div><div class="row">${btn('add','+ Сервис','soft')}${btn('settings','Сохранить')}</div><h2>Подключения</h2><p>Проверка не запускает генерацию и не отправляет сообщения. Ниже показано наличие настроек.</p><div class="row">${btn('connect','Настроить')}${btn('diagnose','Проверить','soft')}</div><p></p>${Object.entries({...data.integrations,...data.configured}).map(([k,v])=>`<div class="row line">${esc(names[k]||k)} <small>${v?'Настроено':'Нет данных'} ${esc(data.channels[k])}</small></div>`).join('')}`}
+`<h2>Домашние сервисы</h2><div id="links">${data.links.map(a=>editLink(...a)).join('')}</div><div class="row">${btn('add','+ Сервис','soft')}${btn('settings','Сохранить')}</div><h2>Подключения</h2><p>Здесь показано наличие настроек. Проверка обращается к API сервисов без публикации и генерации. Доступ к профилю не гарантирует право публикации.</p><div class="row">${btn('connect','Настроить')}${btn('diagnose','Проверить','soft')}</div><p></p>${Object.entries({...data.integrations,...data.configured}).map(([k,v])=>`<div class="row line">${esc(names[k]||k)} <small>${v?'Настроено':'Нет данных'} ${esc(data.channels[k])}</small></div>`).join('')}`}
 function render(){
  document.title=page===6?'viblearn · Контур':'Контур · Домашняя студия'
  $('nav').innerHTML=[0,6,1,2,3,4,5].map(i=>btn('page',pages[i],page===i?'active':'',i)).join('')
@@ -137,18 +151,76 @@ function openPost(id,post){
  updateEditor()
  if(files.length){shots();if(!edit)dlg.querySelectorAll('.shots button').forEach(b=>b.remove())}
 }
+const settingLabels={
+ DEEPSEEK_API_KEY:'Ключ DeepSeek',DEEPSEEK_MODEL:'Модель DeepSeek',
+ IMMICH_KEY:'Ключ Immich',IMMICH_ALBUM:'ID альбома (необязательно)',SCOPE:'Область поиска без альбома',
+ HERMES_KEY:'Ключ Hermes Gateway',HERMES_MODEL:'Модель Gateway',VISION_MODEL:'Модель Ollama',
+ ALERT_BOT:'Токен бота уведомлений',ALERT_OWNER:'Числовой ID личного чата',
+ TG_PUBLISH_BOT:'Токен бота публикаций',TG_CHANNEL:'Канал · @имя или -100…',
+ X_TOKEN:'Пользовательский токен X',X_NAME:'Имя профиля X',
+ LI_TOKEN:'Токен LinkedIn',LI_PERSON:'Автор · urn:li:person:…',
+ IG_TOKEN:'Токен Instagram',IG_ACCOUNT:'Числовой ID аккаунта'
+}
+function secureUrl(origin){
+ const url=new URL(origin)
+ if(url.protocol!=='https:'||url.username||url.password)throw Error('Проверьте PUBLIC_URL')
+ return url.origin+'/'+(/^#post-[0-9]+$/.test(location.hash)?location.hash:'#settings')
+}
+function secureAnchor(origin){
+ return '<a class="btn" href="'+esc(secureUrl(origin))+'">Открыть настройки по HTTPS ↗</a>'
+}
+function settingInput(item){
+ const k=item.key,v=esc(item.value),status=item.overridden?'из панели':item.configured?'с сервера':'не задано'
+ const attrs='data-setting="'+esc(k)+'" data-original="'+v+'"'
+ const input=k==='SCOPE'?
+  '<select '+attrs+'><option value="">Как на сервере</option><option value="timeline" '+(v==='timeline'?'selected':'')+'>Вся лента</option><option value="favorites" '+(v==='favorites'?'selected':'')+'>Избранное</option></select>':
+  '<input '+attrs+' type="'+(item.secret?'password':'text')+'" autocomplete="'+(item.secret?'new-password':'off')+'" value="'+v+'" placeholder="'+(item.secret&&item.configured?'Сохранено · введите для замены':'')+'">'
+ return '<label>'+esc(settingLabels[k]||k)+' <small>'+status+'</small>'+input+'</label>'
+}
+function connectionForm(info){
+ const groups=info.groups
+ return '<p>Выберите один сервис. Пустое поле ключа сохраняет прежний секрет. Публикация не запускается.</p>'+
+ '<label>Сервис<select id="serviceChoice">'+groups.map((g,i)=>'<option value="'+i+'">'+esc(g.title)+'</option>').join('')+
+ '<option value="pair">Hermes → viblearn</option></select></label>'+
+ '<label>Пароль Контура для подтверждения<input type="password" id="reauth" autocomplete="current-password"></label>'+
+ groups.map((group,i)=>'<fieldset data-group="'+i+'" '+(i?'hidden':'')+'><legend>'+esc(group.title)+'</legend>'+
+ (group.hint?'<p>'+esc(group.hint)+'</p>':'')+group.items.map(settingInput).join('')+
+ '<footer>'+btn('saveKeys','Сохранить подключение')+
+ (group.items.some(item=>item.overridden)?btn('resetKeys','Вернуть настройки сервера','plain'):'')+'</footer></fieldset>').join('')+
+ '<fieldset hidden data-group="pair"><legend>Импорт курсов</legend><p>Код действует пять минут. Привязка заменит предыдущий компьютер.</p><footer>'+
+ btn('pair','Получить код','soft')+(info.paired?btn('revoke','Отвязать','plain'):'')+'</footer></fieldset>'
+}
+function modifiedSettings(){
+ return [...dlg.querySelectorAll('fieldset:not([hidden]) [data-setting]')].some(e=>e.value.trim()!==e.dataset.original)
+}
+dlg.addEventListener('change',e=>{
+ if(e.target.id!=='serviceChoice')return
+ const active=dlg.querySelector('fieldset:not([hidden])')
+ if(modifiedSettings()&&!confirm('Переключить сервис без сохранения изменений?')){
+  e.target.value=active.dataset.group
+  return
+ }
+ for(const field of active.querySelectorAll('[data-setting]'))field.value=field.dataset.original
+ for(const group of dlg.querySelectorAll('[data-group]'))group.hidden=group.dataset.group!==e.target.value
+})
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-a]');if(!b||busy)return
  const a=b.dataset.a,id=Number(b.dataset.id)
  if(a==='connect'){
- if(location.protocol!=='https:')return toast('Откройте Studio через HTTPS')
- modal('Подключения',`<p>Пустые поля сохраняют прежние настройки. Для Telegram укажите оба поля и сначала отправьте боту /start. Бот уведомлений не читает команды.</p>
- ${Object.entries({DEEPSEEK_API_KEY:'Ключ DeepSeek',IMMICH_KEY:'Ключ Immich',HERMES_KEY:'Ключ Gateway · адрес задаётся на сервере',ALERT_BOT:'Telegram · токен бота',ALERT_OWNER:'Telegram · ваш числовой ID'}).map(([k,n])=>`<label>${n}<input data-secret="${k}" type="password" autocomplete="new-password"></label>`).join('')}
- <label>Подтвердите пароль Studio<input type="password" id="reauth" autocomplete="current-password"></label>
- ${btn('saveKeys','Сохранить')} ${btn('resetKeys','Сбросить к hub.env','plain')}
- <h3>Hermes → viblearn</h3><p>Введите пароль выше и получите код. Новый компьютер заменит предыдущий после привязки.</p>
- ${btn('pair','Получить код','soft')} ${btn('revoke','Отвязать','plain')}`)
- return}
+  busy=true
+  try{
+   if(location.protocol!=='https:'||data.publicUrl && new URL(data.publicUrl).origin!==location.origin){
+    const entry=await api("entry")
+    if(!entry.origin)return toast("Задайте PUBLIC_URL на сервере для защищённого входа")
+    modal("Защищённое подключение",secureAnchor(entry.origin))
+   }else{
+    const info=await api("connections")
+    modal("Подключения",connectionForm(info))
+   }
+  }catch(err){if(err.message)toast(err.message)}
+  finally{busy=false}
+  return
+ }
  if(['diagnose','saveKeys','resetKeys','pair','revoke'].includes(a)){
  busy=true
  try{
@@ -159,15 +231,28 @@ document.addEventListener('click',async e=>{
  el.innerHTML=Object.entries(result).map(([k,v])=>`<div class="row line">${esc(k)}<small>${esc(v)}</small></div>`).join('')
  return}
  const password=$('#reauth').value
- if(!password)return toast('Введите пароль Studio')
- if(a==='resetKeys'&&!confirm('Удалить все ключи, введённые через панель, и вернуться к hub.env?'))return
+ if(!password){$('#reauth').focus();return toast('Введите пароль Контура')}
  if(a==='revoke'&&!confirm('Отключить компьютер от импорта курсов?'))return
- const values=Object.fromEntries([...dlg.querySelectorAll('[data-secret]')].filter(e=>e.value.trim()||a==='resetKeys').map(e=>[e.dataset.secret,a==='resetKeys'?null:e.value.trim()]))
- if(a==='saveKeys'&&!!values.ALERT_OWNER!==!!values.ALERT_BOT)return toast('Заполните оба поля Telegram')
+ const values={}
+ if(a==='saveKeys'||a==='resetKeys'){
+  const group=b.closest('fieldset')
+  const reset=a==='resetKeys'
+  if(reset&&!confirm('Вернуть настройки «'+group.querySelector('legend').textContent+'» к значениям сервера?'))return
+  for(const field of group.querySelectorAll('[data-setting]')){
+   const key=field.dataset.setting
+   if(reset)values[key]=null
+   else if(field.value.trim() && (field.type==='password'||field.value!==field.dataset.original))values[key]=field.value.trim()
+   else if(!field.value.trim() && field.dataset.original)values[key]=null
+  }
+  if(!Object.keys(values).length)return toast('Введите новые значения')
+ }
  const r=await api('connections',{action:a,password,values})
  if(r.code)modal('Привязка на 5 минут',`<p>На компьютере Hermes из папки проекта запустите</p><code>python3 hermes/connect.py ${esc(location.origin)}</code><p>Введите код только в терминале</p><input readonly value="${esc(r.code)}">`)
- else{close();await refresh(true,'Готово')}
- }catch(err){toast(err.message||'Проверьте пароль Studio')}
+ else{
+  close()
+  await refresh(true,a==='revoke'?'Компьютер отвязан':'Подключение сохранено. Нажмите «Проверить» для диагностики.')
+ }
+ }catch(err){if(a==='diagnose'&&$('#probe'))$('#probe').parentElement.querySelector('p').textContent='Проверка не завершена';toast(err.message||'Проверьте пароль Контура')}
  finally{busy=false}
  return}
  if(a==='caption'){
@@ -197,7 +282,7 @@ document.addEventListener('click',async e=>{
   busy=true
   try{
    if(await refresh(true)){
-    history.replaceState(null,'',page===6?'#study':'/')
+    history.replaceState(null,'',page===6?'#study':page===5?'#settings':'/')
     window.scrollTo(0,0)
    }else{page=oldPage;listPage=oldList}
   }finally{busy=false}
@@ -258,5 +343,23 @@ document.addEventListener('click',async e=>{
  catch(err){if(err.message)toast(err.message)}
  finally{busy=false;dlg.inert=false}
 })
-refresh(true)
+async function startStudio(){
+ if(location.protocol==='http:'){
+  try{
+   const entry=await api('entry')
+   if(entry.origin){
+    $('#secureEntry').hidden=false
+    $('#secureLink').href=secureUrl(entry.origin)
+    return
+   }
+  }catch{
+   $('#secureEntry').hidden=false
+   $('#secureEntry p').textContent='Не удалось проверить адрес входа. Обновите страницу.'
+   $('#secureLink').hidden=true
+   return
+  }
+ }
+ await refresh(true)
+}
+startStudio()
 setInterval(()=>{if(data&&!busy&&!dlg.open&&page!==6&&page!==5&&!document.hidden)refresh()},6000)

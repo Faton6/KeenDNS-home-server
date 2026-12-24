@@ -82,7 +82,7 @@ def state(query=None):
                 if kind=="media":counts["media"]+=n
         return dict(publicUrl=env("PUBLIC_URL",""),counts=counts,page=page,pages=pages,total=total,study=study.summary(c),posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
                     configured=configured(),research=j.setting(c,"research",[1,10]),media=j.setting(c,"media",[7,18]),
-                    integrations={"DeepSeek":bool(env("DEEPSEEK_API_KEY")),"Hermes Gateway":bool(env("HERMES_URL") and env("HERMES_KEY")),
+                    integrations={"DeepSeek":bool(env("DEEPSEEK_API_KEY")),"Hermes Gateway":bool(gateway_configured() and env("HERMES_KEY")),
                         "Immich":bool(env("IMMICH_KEY")),"Ollama":bool(env("VISION_URL")),"Уведомления Telegram":all(connectors.alerts())},
                     channels={"tg":env("TG_CHANNEL",""),"ig":env("IG_ACCOUNT",""),"li":env("LI_PERSON",""),"x":env("X_NAME","")},
                     zone=env("TZ","Europe/Istanbul"))
@@ -116,6 +116,8 @@ def app(e,start):
     try:
         if path=="/health":return send(body={"ok":True})
         if method not in ("GET","POST","HEAD"):return send("405 Method Not Allowed")
+        if path=="/entry" and method=="GET":
+            return send(body={"origin":connectors.origin()})
         if path in ("/","/index.html","/ui.js","/ui.css","/icon.svg","/app.webmanifest","/study.js","/study.css","/sw.js"):
             file=ROOT/"web"/(path[1:] or "index.html")
             return send(body=file.read_bytes(),mime={".js":"application/javascript",".html":"text/html; charset=utf-8",
@@ -142,7 +144,7 @@ def app(e,start):
             if path in ("/login","/connections"):
                 if path=="/connections":
                     if not service_token(e) and sessions.get(sid,0)<time.time():return send("401 Unauthorized")
-                    origin=env("PUBLIC_URL","").rstrip("/")
+                    origin=connectors.origin()
                     if not service_token(e) and (not origin.startswith("https://") or origin!=e.get("HTTP_ORIGIN")):return send("403 Forbidden")
                 with guard:
                     failures[:]=[t for t in failures if t>time.time()-60]
@@ -153,19 +155,39 @@ def app(e,start):
                     if path=="/connections":
                         if req.get("action") in ("pair","revoke"):
                             return send(body=connectors.issue(req["action"]=="revoke"))
-                        connectors.update(req["values"])
+                        if req.get("action","saveKeys") not in ("saveKeys","resetKeys"):
+                            return send("400 Bad Request")
+                        values=req.get("values")
+                        if not isinstance(values,dict) or not values:return send("400 Bad Request")
+                        try:
+                            if connectors.publication_fields.intersection(values):
+                                # Serialize the context change with the dispatch claim.
+                                with j.db() as db:
+                                    if db.execute("SELECT 1 FROM posts WHERE state='sending'").fetchone():
+                                        return send("409 Conflict",{"error":"sending"})
+                                    connectors.update(values)
+                            else:
+                                connectors.update(values)
+                        except ValueError as exc:
+                            field=str(exc) if str(exc) in connectors.fields else ""
+                            return send("422 Unprocessable Entity",{"field":field})
+                        except OSError:
+                            return send("503 Service Unavailable",{"error":"storage"})
                         return send(body={"ok":True})
                     for key in list(sessions):
                         if sessions[key]<time.time():sessions.pop(key)
                     token=secrets.token_urlsafe(32)
                     sessions[token]=time.time()+43200
-                headers.append(("Set-Cookie","hub="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+("; Secure" if env("PUBLIC_URL","").startswith("https://") else "")))
+                headers.append(("Set-Cookie","hub="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"+("; Secure" if connectors.origin() else "")))
                 return send(body={"ok":True})
         delivery=re.fullmatch(r"/delivery/(\d{10})/([0-9a-f]{64})/([0-9a-f]{32}\.(?:jpg|mp4))",path)
         if delivery:
             exp,mac,name=delivery.groups()
             if env("LIVE")!="1" or int(exp)<time.time() or not hmac.compare_digest(mac,ticket(name,exp)):return send("403 Forbidden")
         elif not service_token(e) and sessions.get(sid,0)<time.time():return send("401 Unauthorized")
+        if path=="/connections" and method=="GET":
+            if not connectors.origin():return send("403 Forbidden")
+            return send(body=connectors.describe())
         if path=="/logout" and method=="POST":
             sessions.pop(sid,None)
             return send(body={"ok":True})

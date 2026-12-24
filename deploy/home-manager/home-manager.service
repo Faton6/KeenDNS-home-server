@@ -1,0 +1,19 @@
+[Unit]
+Description=Home Manager Telegram Bot (manager.py)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/home-manager
+EnvironmentFile=/etc/home-manager.env
+ExecStart=/opt/home-manager/venv/bin/python -u /opt/home-manager/manager.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

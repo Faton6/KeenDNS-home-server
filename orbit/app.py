@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, Request, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from routes import SERVICES, build, eligible, feed, hostname, vless
+from routes import DEDICATED, SHARED, normalize_routes, route_targets, SERVICES, build, eligible, feed, hostname, vless
 
 ROOT=Path(__file__).parent
 DB=Path(os.environ.get("ORBIT_DB", ROOT/"orbit.db"))
@@ -46,6 +46,7 @@ def init():
             checked INTEGER, skipped INTEGER, failed INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS usage(uid INTEGER REFERENCES users ON DELETE CASCADE,
             pid INTEGER REFERENCES providers ON DELETE CASCADE, amount REAL, PRIMARY KEY(uid,pid));
+        CREATE TABLE IF NOT EXISTS service_networks(service TEXT PRIMARY KEY, entries TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, services TEXT, domains TEXT, modern INTEGER);
         INSERT OR IGNORE INTO config VALUES(1,'["telegram","instagram","youtube"]','[]',0);
         """)
@@ -122,6 +123,10 @@ async def local(request:Request, call_next):
 def index():
     return FileResponse(ROOT/"index.html")
 
+def service_networks(c):
+    return {key: json.loads(value) for key, value in c.execute("SELECT service,entries FROM service_networks")}
+
+
 def snapshot(c):
     users=c.execute("SELECT * FROM users ORDER BY id").fetchall()
     providers=c.execute("SELECT * FROM providers ORDER BY priority,id").fetchall()
@@ -133,7 +138,11 @@ def snapshot(c):
 def dashboard():
     with db() as c:
         users,providers,usage,cfg=snapshot(c)
-    return dict(base=BASE, services=SERVICES, enabled=json.loads(cfg["services"]),domains=json.loads(cfg["domains"]),
+        networks = service_networks(c)
+    sites, ips = route_targets(json.loads(cfg["services"]), json.loads(cfg["domains"]), networks)
+    return dict(networks=networks, shared=SHARED, dedicated=DEDICATED,
+                targets={"sites":sites, "ips":ips}, base=BASE, services=SERVICES,
+                enabled=json.loads(cfg["services"]),domains=json.loads(cfg["domains"]),
                 modern=bool(cfg["modern"]),
                 users=[dict(id=u["id"],name=u["name"],link=BASE+"/sub/"+u["token"],
                             host=json.loads(u["endpoint"])["settings"]["vnext"][0]["address"],
@@ -162,6 +171,8 @@ class Change(BaseModel):
     priority:int=Field(1,ge=1,le=999)
     services:list[str]=Field(default_factory=list)
     domains:list[str]=Field(default_factory=list)
+    networks: dict[str,list[str]] | None = None
+    readings: dict[int,float] | None = None
     modern:bool=False
 
 @app.post("/api")
@@ -178,6 +189,13 @@ def change(x:Change):
             source=x.data.strip() if x.data.strip().startswith("https://") else ""
             nodes,skipped=feed(download(source) if source else x.data,x.mode)
         with db() as c:
+            needs_user = (action in {"remove-user", "rotate"} or (action == "user" and x.uid)
+                          or (action == "usage" and x.readings is None))
+            if needs_user and not c.execute("SELECT 1 FROM users WHERE id=?", (x.uid,)).fetchone():
+                raise HTTPException(404, "Пользователь не найден")
+            if action in {"usage", "edit", "remove-provider", "reset"}:
+                if not c.execute("SELECT 1 FROM providers WHERE id=?", (x.pid,)).fetchone():
+                    raise HTTPException(404, "Провайдер не найден")
             if action=="user":
                 endpoint=json.dumps(vless(x.data))
                 if x.uid:
@@ -192,15 +210,26 @@ def change(x:Change):
             elif action=="edit":
                 c.execute("UPDATE providers SET limit_gb=?,priority=? WHERE id=?",(x.cap,x.priority,x.pid))
             elif action=="usage":
-                c.execute("INSERT OR REPLACE INTO usage VALUES(?,?,?)",(x.uid,x.pid,x.cap))
+                readings = x.readings if x.readings is not None else {x.uid: x.cap}
+                if not readings or any(not 0 <= amount <= 1e7 for amount in readings.values()):
+                    raise HTTPException(400, "Проверьте показания расхода")
+                c.executemany("INSERT OR REPLACE INTO usage VALUES(?,?,?)",
+                              [(uid, x.pid, amount) for uid, amount in readings.items()])
             elif action=="reset":
                 c.execute("DELETE FROM usage WHERE pid=?",(x.pid,))
             elif action=="rules":
-                if not set(x.services)<=SERVICES.keys():
-                    raise ValueError()
-                domains=list(dict.fromkeys(hostname(d.strip()) for d in x.domains if d.strip()))
+                if not set(x.services) <= SERVICES.keys() or not set(x.networks or {}) <= SERVICES.keys():
+                    raise HTTPException(400, "Неизвестный сервис")
+                try:
+                    domains = normalize_routes(x.domains)
+                    for key, entries in (x.networks or {}).items():
+                        normalized = normalize_routes(entries, networks_only=True, service=key)
+                        c.execute("INSERT OR REPLACE INTO service_networks VALUES(?,?)",
+                                  (key, json.dumps(normalized)))
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from None
                 c.execute("UPDATE config SET services=?,domains=?,modern=?",
-                          (json.dumps(x.services),json.dumps(domains),x.modern))
+                          (json.dumps(list(dict.fromkeys(x.services))),json.dumps(domains),x.modern))
             elif action=="remove-user":
                 c.execute("DELETE FROM users WHERE id=?",(x.uid,))
             elif action=="remove-provider":
@@ -217,13 +246,14 @@ def change(x:Change):
 def profiles(token:str):
     with db() as c:
         users,providers,usage,cfg=snapshot(c)
+        networks = service_networks(c)
     user=next((u for u in users if u["token"]==token),None)
     if not user:
         raise HTTPException(404)
     result=[]
     for mode in ("home","lte"):
         pools=eligible(providers,usage,len(users),user["id"],mode)
-        conf=build(json.loads(user["endpoint"]),pools,json.loads(cfg["services"]),json.loads(cfg["domains"]),mode=="lte")
+        conf=build(json.loads(user["endpoint"]),pools,json.loads(cfg["services"]),json.loads(cfg["domains"]),mode=="lte",networks=networks)
         if cfg["modern"]:
             for o in conf["outbounds"]:
                 if o["protocol"]=="vless":
