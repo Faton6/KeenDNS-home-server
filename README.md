@@ -7,6 +7,10 @@
 
 Репозиторий: <https://github.com/Faton6/home-lab>.
 
+На закрытой доске [Приложения](https://kesha.kesha6.netcraze.pro/boards/apps) можно
+проверить порт, установить приложение из self-host и скопировать IP, порт и DNS-имя для
+KeenDNS. [Как устроены каталог и доступ](deploy/home-catalog/README.md).
+
 > Проект рассчитан на Linux-сервер с Docker Engine и Docker Compose v2 (проверено на Debian,
 > диск с данными может быть NTFS, смонтированный через ntfs-3g/fuseblk).
 

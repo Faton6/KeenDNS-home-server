@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .studio import Strict, authorize, writable
+from .catalog import router as catalog_router
 
 router = APIRouter(prefix="/lab", dependencies=[Depends(authorize)])
+router.include_router(catalog_router)
 ACTION = re.compile(r"^(start|stop|restart)$")
 JOB = re.compile(r"^[a-f0-9]{12}$")
 KEY_ID = re.compile(r"^[a-f0-9\-]{36}$")

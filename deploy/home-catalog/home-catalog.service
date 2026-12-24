@@ -1,0 +1,21 @@
+[Unit]
+Description=Local self-host application catalog for Homarr
+Requires=home-catalog.socket
+After=docker.service
+
+[Service]
+User=homecatalog
+Group=homecatalog
+SupplementaryGroups=docker
+StateDirectory=self-host
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/self-host
+WorkingDirectory=/var/lib/self-host
+ExecStart=/usr/bin/python3 -I /opt/home-catalog/catalog.py
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5

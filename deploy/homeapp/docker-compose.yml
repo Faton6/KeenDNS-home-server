@@ -30,6 +30,7 @@ services:
       - "8080"
     volumes:
       - /var/lib/homeapp/ideas:/data
+      - /run/home-catalog:/run/home-catalog:ro
     read_only: true
     cap_drop: [ALL]
     security_opt:

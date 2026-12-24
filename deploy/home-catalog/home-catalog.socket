@@ -1,0 +1,12 @@
+[Unit]
+Description=Local application catalog socket for the owner panel
+Before=docker.service
+
+[Socket]
+ListenStream=/run/home-catalog/api.sock
+ExecStartPost=/usr/bin/chown 10001:10001 /run/home-catalog/api.sock
+SocketMode=0600
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
