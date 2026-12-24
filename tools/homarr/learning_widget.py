@@ -48,13 +48,14 @@ _COURSES = """
                   {(lesson) => (
                     <Stack gap={2}>
                       <Text size="sm" fw={600}>{unit.title}</Text>
-                      {!course.archived ? <SubFetch requestId="quiz" trigger="manual" params={{cid:course.id,idx:unit.idx}}
+  {data.answer && data.answer.cid===course.id && data.answer.idx===unit.idx ? <Text size="xs" c={data.answer.ok ? "teal" : "orange"}>{data.answer.ok ? "Верно. " : "Правильный ответ · " + data.answer.correct + ". "}{data.answer.why}{data.answer.due ? " Итог " + data.answer.score + "/4 · повтор " + data.answer.due : ""}</Text> : null}
+                      {!course.archived && data.catalog.writes ? <SubFetch requestId="quiz" trigger="manual" params={{cid:course.id,idx:unit.idx}}
                          triggerAriaLabel="Открыть тест" triggerContent={<Text fw={600} c="teal">Пройти тест →</Text>}>
                          {q => <Stack gap={5}>
                            <Text size="sm" fw={600}>Вопрос {q.index + 1} · {q.question}</Text>
                            {q.options.map((opt,n) => <Group key={n} wrap="nowrap" gap={6}>
-                             <ActionButton requestId="answer" size="xs" variant="light" params={{cid:course.id,idx:unit.idx,turn:q.turn,index:q.index,answer:n}}
-                              errorMessage="Обновите вопрос перед новой попыткой">{String(n+1)}</ActionButton>
+                             <ActionButton requestId="answer" size="sm" variant="light" params={{cid:course.id,idx:unit.idx,turn:q.turn,index:q.index,answer:n}}
+                              errorMessage="Проверьте доступ к записи и обновите вопрос">{String(n+1)}</ActionButton>
                              <Text size="sm" style={{flex:1}}>{opt}</Text>
                            </Group>)}
                            <Group><RefreshButton requestId="quiz"/><Text size="xs">Обновить вопрос</Text></Group>
@@ -86,7 +87,6 @@ TEMPLATE = """
       data={[{value:"courses",label:"Курсы"},{value:"history",label:"Попытки"}]} />
     <RefreshButton size="xs" label="Обновить курсы" />
   </Group>
-  {data.answer ? <Text size="xs" c={data.answer.ok ? "teal" : "orange"}>{data.answer.ok ? "Верно. " : "Правильный ответ · " + data.answer.correct + ". "}{data.answer.why}{data.answer.due ? " Итог " + data.answer.score + "/4 · повтор " + data.answer.due : ""}</Text> : null}
   <ScrollArea style={{ flex: 1, minHeight: 0 }} type="auto">
     {status.catalog?.loading ? <Text size="sm">Загружаем курсы…</Text> :
       !status.catalog?.ok || !data.catalog ? <Text size="sm" c="red">Не удалось загрузить курсы.</Text> :

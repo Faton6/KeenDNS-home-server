@@ -550,6 +550,233 @@ def weekbackup_logs(tail):
     return {"lines": rows[-tail:], "tail": tail}
 
 
+# ---------------------------------------------------------------- updates
+
+HERMES_URL = os.getenv("HERMES_URL", "http://127.0.0.1:8642").rstrip("/")
+HERMES_FIX_KEY = os.getenv("HERMES_FIX_KEY", "")
+HERMES_FIX_PROFILE = os.getenv("HERMES_FIX_PROFILE", "prog")
+UPDATES_DIR = os.getenv("UPDATES_DIR", "/opt/lab-bridge/scripts")
+UPDATE_TARGETS = {
+    "hub": "Контур · git + образ",
+    "homarr": "Homarr · образ",
+    "immich": "Immich · образы",
+    "homeapp": "homeapp · код + образ",
+}
+UPDATES_FILE = os.path.join(STATE_DIR, "updates.json")
+updates = {"last": {}, "fix": None}
+updates_lock = threading.Lock()
+
+FIX_INSTRUCTIONS = (
+    "Ты авторемонтный воркер AI Home Lab на домашнем сервере Debian (192.168.1.100), пользователь debian. "
+    "Работай самостоятельно, без вопросов пользователю. Используй terminal. Не выводи секреты и не меняй чужие данные. "
+    "Никогда не выполняй docker compose down -v и не удаляй тома Immich."
+)
+
+
+def load_updates():
+    try:
+        with open(UPDATES_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict):
+        if isinstance(data.get("last"), dict):
+            updates["last"] = data["last"]
+        if isinstance(data.get("fix"), dict):
+            updates["fix"] = data["fix"]
+
+
+def save_updates():
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = UPDATES_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(updates, fh, ensure_ascii=False)
+        os.replace(tmp, UPDATES_FILE)
+    except OSError:
+        pass
+
+
+def stamp(ts):
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%d.%m %H:%M")
+    except (TypeError, OSError, ValueError):
+        return "—"
+
+
+def prune_jobs():
+    with jobs_lock:
+        finished = sorted(
+            (j for j in jobs.values() if j.get("state") != "running"), key=lambda j: j.get("started", 0)
+        )
+        for old in finished[: max(0, len(jobs) - 150)]:
+            jobs.pop(old["id"], None)
+
+
+def update_running(target):
+    with jobs_lock:
+        for job in jobs.values():
+            if job.get("kind") == "update" and job.get("target") == target and job.get("state") == "running":
+                return dict(job)
+    return None
+
+
+def update_start(target):
+    if target not in UPDATE_TARGETS:
+        raise ValueError("unknown target")
+    if update_running(target):
+        return 409, {"error": "update already running"}
+    prune_jobs()
+    script = os.path.join(UPDATES_DIR, "update-" + target + ".sh")
+    job_id = secrets.token_hex(6)
+    job = {"id": job_id, "kind": "update", "action": "update/" + target, "target": target,
+           "state": "running", "started": time.time(), "exit": None}
+    with jobs_lock:
+        jobs[job_id] = job
+
+    def work():
+        code, out, err = run(["sudo", "-n", script], timeout=1800)
+        text = sanitize((out or "") + ("\n" + err if err else "")).strip()
+        tail = text[-800:]
+        with jobs_lock:
+            job.update(state="done" if code == 0 else "failed", exit=code, finished=time.time(), tail=tail)
+        with updates_lock:
+            updates["last"][target] = {"state": job["state"], "exit": code, "time": job["finished"],
+                                       "text": stamp(job["finished"]), "job": job_id, "tail": tail[-300:]}
+            save_updates()
+        audit({"action": "update/" + target, "job": job_id, "exit": code, "result": job["state"]})
+
+    threading.Thread(target=work, daemon=True).start()
+    return 202, {"job_id": job_id, "state": job["state"], "action": job["action"]}
+
+
+def hermes_run_get(run_id):
+    if not HERMES_FIX_KEY:
+        return 0, {"error": "hermes key is not configured"}
+    req = urllib.request.Request(
+        HERMES_URL + f"/p/{HERMES_FIX_PROFILE}/v1/runs/{run_id}",
+        headers={"Authorization": "Bearer " + HERMES_FIX_KEY}, method="GET",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=20) as response:
+            return response.status, json.loads(response.read().decode() or "{}")
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, {"error": "hermes gateway unreachable"}
+
+
+def fix_context(target):
+    running = update_running(target)
+    with jobs_lock:
+        done = [dict(j) for j in jobs.values()
+                if j.get("kind") == "update" and j.get("target") == target and j.get("state") != "running"]
+    done.sort(key=lambda j: j.get("finished") or 0)
+    lines = []
+    if running:
+        lines.append("Обновление ещё выполняется (job " + running["id"] + ") — учти это.")
+    if done:
+        job = done[-1]
+        lines.append(f"Последний запуск: state={job['state']} exit={job.get('exit')} время={stamp(job.get('finished'))}")
+        if job.get("tail"):
+            lines.append("Хвост вывода:\n" + job["tail"][-700:])
+    else:
+        with updates_lock:
+            last = (updates.get("last") or {}).get(target)
+        if last:
+            lines.append(f"Последний запуск: state={last.get('state')} exit={last.get('exit')} время={last.get('text')}")
+    return "\n".join(lines) or "Запусков обновления ещё не было."
+
+
+def fix_start(target):
+    if target not in UPDATE_TARGETS:
+        raise ValueError("unknown target")
+    with updates_lock:
+        current = updates.get("fix")
+        if isinstance(current, dict) and current.get("state") == "running" and current.get("started", 0) > time.time() - 1800:
+            return 409, {"error": "fix worker already running", "run_id": current.get("run_id")}
+    if not HERMES_FIX_KEY:
+        return 503, {"error": "hermes fix worker is not configured"}
+    context = fix_context(target)
+    prompt = (
+        f"Обновление сервиса «{UPDATE_TARGETS[target]}» ({target}) на домашнем сервере завершилось ошибкой или сломалось.\n"
+        f"Контекст:\n{context}\n\n"
+        f"Диагностируй причину и исправь, чтобы обновление прошло успешно.\n"
+        f"Подсказки: скрипт обновления — /opt/lab-bridge/scripts/update-{target}.sh "
+        f"(перезапуск: sudo -n /opt/lab-bridge/scripts/update-{target}.sh). "
+        f"Контур — /media/debian/service_disk/home_service (docker compose -f docker-compose.yml -f compose.studio.yml, сервис studio); "
+        f"homeapp и Homarr — /media/debian/service_disk/homeapp (сервисы api/chat/orbit-ui/homarr, образ homeapp/api:1). "
+        f"Сначала посмотри логи (docker logs, journalctl, git status), устрани причину, повтори обновление и убедись, что сервис отвечает. "
+        f"В конце верни краткий отчёт: причина, что сделано, результат."
+    )
+    body = json.dumps({"input": prompt, "instructions": FIX_INSTRUCTIONS}).encode()
+    req = urllib.request.Request(
+        HERMES_URL + f"/p/{HERMES_FIX_PROFILE}/v1/runs", data=body, method="POST",
+        headers={"Authorization": "Bearer " + HERMES_FIX_KEY, "Content-Type": "application/json"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=25) as response:
+            created = json.loads(response.read().decode() or "{}")
+    except urllib.error.HTTPError as error:
+        return 502, {"error": f"hermes rejected run: HTTP {error.code}"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return 502, {"error": "hermes gateway unreachable"}
+    run_id = created.get("run_id")
+    if not run_id:
+        return 502, {"error": "hermes did not return run_id"}
+    prune_jobs()
+    job_id = secrets.token_hex(6)
+    job = {"id": job_id, "kind": "fix", "action": "fix/" + target, "target": target, "run_id": run_id,
+           "state": "running", "started": time.time(), "exit": None}
+    with jobs_lock:
+        jobs[job_id] = job
+    with updates_lock:
+        updates["fix"] = {"target": target, "run_id": run_id, "state": "running",
+                          "started": job["started"], "job": job_id}
+        save_updates()
+    audit({"action": "fix/" + target, "job": job_id, "run_id": run_id, "result": "started"})
+
+    def watch():
+        final, output = "failed", ""
+        deadline = time.time() + 1800
+        while time.time() < deadline:
+            time.sleep(5)
+            code, data = hermes_run_get(run_id)
+            status = str((data or {}).get("status") or "")
+            if code == 200 and status in ("completed", "failed", "cancelled", "error", "stopped"):
+                output = str((data or {}).get("output") or "")
+                final = "done" if status == "completed" else "failed"
+                break
+        else:
+            output = "timeout"
+        with jobs_lock:
+            job.update(state=final, exit=0 if final == "done" else 1, finished=time.time(),
+                       output=sanitize(output)[-1200:])
+        with updates_lock:
+            current = updates.get("fix") or {}
+            if current.get("run_id") == run_id:
+                current.update(state=final, finished=job["finished"], output=sanitize(output)[-600:])
+                updates["fix"] = current
+                save_updates()
+        audit({"action": "fix/" + target, "job": job_id, "run_id": run_id, "result": final})
+
+    threading.Thread(target=watch, daemon=True).start()
+    return 202, {"job_id": job_id, "run_id": run_id, "state": "running", "action": job["action"]}
+
+
+def updates_status():
+    with jobs_lock:
+        active = {j.get("target"): j["id"] for j in jobs.values()
+                  if j.get("kind") == "update" and j.get("state") == "running"}
+        fix_active = any(j.get("kind") == "fix" and j.get("state") == "running" for j in jobs.values())
+    with updates_lock:
+        last = dict(updates.get("last") or {})
+        fix = dict(updates["fix"]) if isinstance(updates.get("fix"), dict) else None
+    targets = [{"name": name, "title": title, "running": name in active, "job": active.get(name),
+                "last": last.get(name)} for name, title in UPDATE_TARGETS.items()]
+    return {"targets": targets, "fix": fix, "fix_active": fix_active, "fix_enabled": bool(HERMES_FIX_KEY)}
+
+
 # ---------------------------------------------------------------- http
 
 
@@ -616,6 +843,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, weekbackup_state())
         if path == "/weekbackup/logs":
             return self.reply(200, weekbackup_logs(query.get("tail", ["40"])[0]))
+        if path == "/updates/status":
+            return self.reply(200, updates_status())
         if path.startswith("/jobs/"):
             with jobs_lock:
                 job = jobs.get(path[len("/jobs/"):])
@@ -668,6 +897,12 @@ class Handler(BaseHTTPRequestHandler):
             unit = {"local": WB_LOCAL, "cloud": WB_CLOUD, "verify": WB_VERIFY}[parts[1]]
             job = start_action(unit, "start")
             return self.reply(202, {"job_id": job["id"], "state": job["state"], "action": job["action"]})
+        if len(parts) == 2 and parts[0] == "updates" and parts[1] in UPDATE_TARGETS:
+            code, data = update_start(parts[1])
+            return self.reply(code, data)
+        if len(parts) == 3 and parts[0] == "updates" and parts[2] == "fix" and parts[1] in UPDATE_TARGETS:
+            code, data = fix_start(parts[1])
+            return self.reply(code, data)
         if path == "/wol/local-ai":
             if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", LOCAL_AI_MAC):
                 return self.reply(400, {"error": "MAC не задан"})
@@ -680,6 +915,7 @@ def main():
     if not TOKEN_READ or not TOKEN_CONTROL or TOKEN_READ == TOKEN_CONTROL:
         raise SystemExit("lab-bridge: tokens not configured")
     os.makedirs(STATE_DIR, exist_ok=True)
+    load_updates()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.serve_forever()
 

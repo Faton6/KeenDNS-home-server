@@ -1,5 +1,6 @@
 """Read-only projections for the owner-only Homarr viblearn widget."""
 
+import os
 from datetime import date
 from typing import Literal
 
@@ -78,7 +79,12 @@ async def courses(page: int = Query(default=1, ge=1, le=MAX_ID)) -> dict:
                 )
     except (ValidationError, TypeError, KeyError, IndexError):
         raise _bad_data() from None
-    return {"courses": items, "history": history, "pages": (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE}
+    return {
+        "writes": os.getenv("HOMEAPP_OWNER_WRITES") == "1",
+        "courses": items,
+        "history": history,
+        "pages": (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE,
+    }
 
 
 def _blocks(content: dict) -> list[dict]:
@@ -137,7 +143,12 @@ async def quiz(cid: int = Path(ge=1), idx: int = Path(ge=0, lt=16)):
     if not 0 <= index < len(data["quiz"]) <= 4:
         raise _bad_data()
     item = data["quiz"][index]
-    return dict(turn=data["turn"], index=index, question=item["question"], options=item["options"])
+    return dict(
+        turn=data["turn"],
+        index=index,
+        question=item["question"],
+        options=item["options"],
+    )
 
 
 @router.post("/{cid}/lessons/{idx}/answer", dependencies=[Depends(writable)])

@@ -2,6 +2,8 @@
 
 import hmac
 import os
+import re
+from urllib.parse import urlencode, urlsplit
 from typing import Literal
 
 import httpx
@@ -13,7 +15,10 @@ from .config import get_config
 
 def authorize(authorization: str = Header(default="")):
     secret = os.getenv("HOMEAPP_WIDGET_TOKEN", "")
-    if len(secret) < 32 or secret in (get_config().studio_token, os.getenv("HOMEAPP_CALENDAR_TOKEN")):
+    if len(secret) < 32 or secret in (
+        get_config().studio_token,
+        os.getenv("HOMEAPP_CALENDAR_TOKEN"),
+    ):
         raise HTTPException(503, "widget authentication not configured")
     if not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "unauthorized")
@@ -25,7 +30,12 @@ def writable():
 
 
 router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
-LABELS = {"tg": "Telegram · RU", "x": "X · EN", "li": "LinkedIn · EN", "ig": "Instagram"}
+LABELS = {
+    "tg": "Telegram · RU",
+    "x": "X · EN",
+    "li": "LinkedIn · EN",
+    "ig": "Instagram",
+}
 LIMITS = {"tg": 4096, "x": 280, "li": 3000, "ig": 2200}
 TARGET = {"tg": 1700, "x": 230, "li": 1100, "ig": 2200}
 STATES = {
@@ -34,7 +44,7 @@ STATES = {
     "sending": "Отправка",
     "test": "Репетиция",
     "posted": "Опубликовано",
-    "rejected": "Отклонено",
+    "rejected": "Отложено",
     "unknown": "Нужна сверка",
     "checked": "Проверено",
     "exported": "Экспортировано",
@@ -82,7 +92,7 @@ async def _hub_request(url, headers, path, body=None):
                 if body is None
                 else await client.post(url + path, json=body, headers={**headers, "X-Home": "1"})
             )
-        if response.status_code == 400:
+        if response.status_code in (400, 409):
             raise HTTPException(409, "refresh and check the current state")
         response.raise_for_status()
         result = response.json()
@@ -99,8 +109,19 @@ async def _hub_get_state(url, headers):
     return await _hub_request(url, headers, "/state")
 
 
-async def state():
-    return await _hub_get_state(*_hub_client())
+async def state(**filters):
+    path = "/state" + ("?" + urlencode(filters) if filters else "")
+    return await _hub_request(*_hub_client(), path)
+
+
+def public_url(value):
+    try:
+        parts = urlsplit(value)
+        if parts.scheme in ("https", "http") and parts.hostname and not parts.username and not parts.password:
+            return value
+    except ValueError:
+        pass
+    return ""
 
 
 async def send(body):
@@ -120,7 +141,12 @@ def card(post):
     return dict(
         id=post["id"],
         rev=post["rev"],
-        key=f"{post['id']}-{post['rev']}",
+        key=str(post["id"]),
+        sourceLink=(
+            public_url(str(d.get("source", ""))[:512])
+            if str(d.get("source", "")).startswith("https://")
+            else ""
+        ),
         title=str(d.get("title", ""))[:180],
         state=post["state"],
         label=STATES.get(post["state"], "Нужна сверка"),
@@ -145,7 +171,19 @@ def card(post):
 
 def job_card(j):
     status = j["status"]
+    partial = re.fullmatch(r"Готово (\d{1,5}) из (\d{1,5}) · (.*)", status)
+    if partial:
+        status = partial[3]
     labels = {"done": "Готово", "queued": "В очереди", "running": "В работе"}
+    if (
+        j["kind"] == "media"
+        and status == "running"
+        and re.fullmatch(
+            r"Чтение ленты Immich|Просмотрено в Immich · \d{1,9}|Обработка подборки \d{1,5} из \d{1,5}",
+            j.get("note") or "",
+        )
+    ):
+        labels["running"] = j["note"]
     # Do not expose private input notes, raw exceptions or arbitrary upstream strings.
     problem = next(
         (
@@ -154,6 +192,9 @@ def job_card(j):
                 "Нет новых подходящих кадров",
                 "Проверьте Hermes и источник",
                 "Проверьте Immich и ключ",
+                "Файл больше 600 МБ",
+                "Пустой результат FFmpeg",
+                "Проверьте доступ к оригиналам Immich",
                 "Сбой обработки медиа",
                 "Прервано при перезапуске",
             )
@@ -165,7 +206,7 @@ def job_card(j):
         id=j["id"],
         kind=j["kind"],
         label=KINDS[j["kind"]],
-        status=labels.get(status, problem),
+        status=(f"Готово {partial[1]} из {partial[2]} · " if partial else "") + labels.get(status, problem),
         retry=status not in labels,
     )
 
@@ -176,14 +217,48 @@ def schedule(slot):
 
 
 @router.get("/state")
-async def studio_state(page: int = Query(1, ge=1)):
-    s = await state()
+async def studio_state(
+    page: int = Query(1, ge=1, le=1000000),
+    section: Literal["research", "media", "archive", "summary", "all"] = "all",
+    q: str = Query("", max_length=180),
+    status: str = Query("all", max_length=16),
+):
+    if status != "all" and status not in STATES:
+        raise HTTPException(422, "invalid status")
+    s = await state(page=page, section=section, q=q, status=status)
     posts = [p for p in s["posts"] if p["kind"] in KINDS]
+    # Older hubs return an unpaged snapshot. Filter it before slicing during rollout.
+    if "pages" not in s:
+        rows = [card(p) for p in posts]
+        rows = [
+            p
+            for p in rows
+            if section in ("all", p["section"])
+            and status in ("all", p["state"])
+            and any(
+                q.strip().casefold() in t.casefold()
+                for t in [
+                    p["title"],
+                    p["source"],
+                    p["check"],
+                    *(v["text"] for v in p["variants"]),
+                ]
+            )
+        ]
+        pages = max(1, (len(rows) + 11) // 12)
+        page = min(page, pages)
+        rows = rows[12 * (page - 1) : 12 * page]
+    else:
+        pages = s["pages"]
+        page = s["page"]
+        rows = [card(p) for p in posts]
     jobs = [job_card(j) for j in s["jobs"] if j["kind"] in KINDS]
     flags = s.get("integrations", {})
     return dict(
-        posts=[card(p) for p in posts[12 * (page - 1) : 12 * page]],
-        pages=max(1, (len(posts) + 11) // 12),
+        posts=rows,
+        pages=pages,
+        page=page,
+        publicUrl=public_url((os.getenv("STUDIO_PUBLIC_URL") or s.get("publicUrl", "")).rstrip("/")),
         jobs=jobs,
         zone=s["zone"],
         slots={k: s[k] for k in KINDS},
@@ -191,7 +266,13 @@ async def studio_state(page: int = Query(1, ge=1)):
         media=schedule(s["media"]),
         integrations=[
             dict(name=k, ready=bool(flags.get(k)))
-            for k in ("Hermes Gateway", "DeepSeek", "Immich", "Ollama", "Уведомления Telegram")
+            for k in (
+                "Hermes Gateway",
+                "DeepSeek",
+                "Immich",
+                "Ollama",
+                "Уведомления Telegram",
+            )
         ],
         hermes=bool(flags.get("Hermes Gateway")),
         immich=bool(flags.get("Immich")),
@@ -200,7 +281,10 @@ async def studio_state(page: int = Query(1, ge=1)):
 
 
 async def current(post_id, rev):
-    p = next((p for p in (await state())["posts"] if p["id"] == post_id and p["kind"] in KINDS), None)
+    p = next(
+        (p for p in (await state(id=post_id))["posts"] if p["id"] == post_id and p["kind"] in KINDS),
+        None,
+    )
     if not p:
         raise HTTPException(404, "post not found")
     if p["rev"] != rev:
@@ -232,7 +316,8 @@ async def save(post_id: int, payload: Edit):
         if not files or len(files) != len(set(files)):
             raise HTTPException(409, "invalid attachments")
         body["files"] = files
-    return await send(body)
+    await send(body)
+    return {"ok": True, "revision": f"{post_id}-{payload.rev + 1}"}
 
 
 def ready(s, kind):
@@ -246,17 +331,21 @@ async def generate(req: Generate):
     note = req.note.strip()
     if (req.kind == "media" and note) or (req.kind in ("project", "win") and not note):
         raise HTTPException(422, "check note")
-    s = await state()
+    s = await state(section="summary")
     ready(s, req.kind)
     kind = "media" if req.kind == "media" else "research"
     return await send(
-        dict(action="generate", kind=kind, note="" if kind == "media" else f"/{req.kind} {note}")
+        dict(
+            action="generate",
+            kind=kind,
+            note="" if kind == "media" else f"/{req.kind} {note}",
+        )
     )
 
 
 @router.post("/retry", dependencies=[Depends(writable)])
 async def retry(req: Retry):
-    s = await state()
+    s = await state(section="summary")
     job = next((j for j in s["jobs"] if j["id"] == req.id and j["kind"] in KINDS), None)
     if not job or not job_card(job)["retry"]:
         raise HTTPException(409, "not retryable")

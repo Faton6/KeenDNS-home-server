@@ -24,14 +24,26 @@ def ctx(monkeypatch, tmp_path):
         integrations={"Immich": True, "Hermes Gateway": True},
         channels={"tg": "sensitive"},
         posts=[
-            dict(id=1, rev=3, kind="research", state="review", data=dict(tg="a", x="b", li="c")),
-            dict(id=2, rev=1, kind="media", state="review", data=dict(ig="d", files=["sensitive"])),
+            dict(
+                id=1,
+                rev=3,
+                kind="research",
+                state="review",
+                data=dict(tg="a", x="b", li="c"),
+            ),
+            dict(
+                id=2,
+                rev=1,
+                kind="media",
+                state="review",
+                data=dict(ig="d", files=["sensitive"]),
+            ),
         ],
         jobs=[dict(id=7, status="done", kind="media", note="sensitive")],
     )
 
     async def fake(url, headers, path, body=None):
-        if path == "/state":
+        if path.partition("?")[0] == "/state":
             return data
         assert path == "/action"
         calls.append(body)
@@ -84,7 +96,8 @@ def test_save_preserves_channel_and_files(ctx):
     ):
         assert (
             c.post(
-                "/studio/posts/1/save", json={"rev": 3, "channel": "x", "text": "v", **params}
+                "/studio/posts/1/save",
+                json={"rev": 3, "channel": "x", "text": "v", **params},
             ).status_code
             >= 400
         )
@@ -115,3 +128,39 @@ def test_ideas(ctx):
     assert c.post("/studio/ideas/1/archive").is_success
     assert c.get("/studio/ideas").json()["ideas"][0]["archived"] == 1
     assert not calls
+
+
+def test_filtered_queue_and_private_errors(ctx):
+    c, data, _ = ctx
+    data["posts"][:0] = [dict(data["posts"][0], id=n + 10) for n in range(13)]
+    data["jobs"][0]["status"] = "Готово 1 из 2 · Файл больше 600 МБ · private"
+    result = c.get("/studio/state", params=dict(section="media", q="D", page=2)).json()
+    assert result["pages"] == 1 and result["posts"][0]["key"] == "2"
+    assert result["jobs"][0]["status"] == "Готово 1 из 2 · Файл больше 600 МБ"
+    assert "private" not in str(result)
+    assert c.get("/studio/state?section=archive").json()["posts"] == []
+
+
+def test_inbox_paging_and_restore(ctx):
+    c, _, _ = ctx
+    for i in range(51):
+        assert c.post("/studio/ideas", json=dict(kind="project", note=str(i))).is_success
+    assert c.get("/studio/ideas?page=5").json()["ideas"][-1]["id"] == 1
+    assert c.post("/studio/ideas/1/archive").is_success
+    assert c.get("/studio/ideas?view=archive").json()["ideas"][0]["id"] == 1
+    restored = c.post("/studio/ideas", json=dict(kind="project", note="0")).json()
+    assert restored["id"] == 1 and restored["result"] == "restored"
+    assert c.get("/studio/ideas").json()["ideas"][0]["id"] == 1
+
+
+def test_safe_progress_and_links(ctx, monkeypatch):
+    client, data, _ = ctx
+    monkeypatch.setenv("STUDIO_PUBLIC_URL", "https://studio.example.org/")
+    data["jobs"][0].update(status="running", note="Обработка подборки 2 из 4")
+    data["posts"][0]["data"]["source"] = "https://example.org/source"
+    result = client.get("/studio/state").json()
+    assert result["jobs"][0]["status"] == "Обработка подборки 2 из 4"
+    assert result["publicUrl"] == "https://studio.example.org"
+    assert result["posts"][0]["sourceLink"] == "https://example.org/source"
+    data["jobs"][0]["note"] += " private text"
+    assert client.get("/studio/state").json()["jobs"][0]["status"] == "В работе"

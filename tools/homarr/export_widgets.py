@@ -7,7 +7,7 @@ from studio_widgets import WIDGETS
 
 def export(destination):
     destination.mkdir(parents=True, exist_ok=True)
-    for key, (name, template, requests) in zip(("studio", "ideas", "viblearn"), WIDGETS, strict=True):
+    for key, (name, template, requests) in zip(("studio", "ideas", "viblearn"), WIDGETS[:3], strict=True):
         assert all(r["permission"] == "full" for r in requests.values())
         assert all(r.get("cacheSeconds") == 0 for r in requests.values() if r.get("kind") != "action")
         widget = {

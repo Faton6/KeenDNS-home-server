@@ -25,7 +25,7 @@ class Studio(unittest.TestCase):
         payload=json.dumps(body).encode()
         meta={}
         def begin(status,headers):meta.update(status=status,headers=dict(headers))
-        result=server.app({"PATH_INFO":url,"REQUEST_METHOD":"POST" if body else "GET",
+        result=server.app({"PATH_INFO":url.partition("?")[0],"QUERY_STRING":url.partition("?")[2],"REQUEST_METHOD":"POST" if body else "GET",
             "HTTP_X_HOME":header,"HTTP_COOKIE":cookie,"HTTP_AUTHORIZATION":auth,"CONTENT_TYPE":"application/json",
             "CONTENT_LENGTH":len(payload),"wsgi.input":io.BytesIO(payload)},begin)
         data=b"".join(result)
@@ -54,7 +54,7 @@ class Studio(unittest.TestCase):
             self.assertEqual(self.http("/action",dict(self.req,action="save"),auth="Bearer "+token)[0],200)
     def test_download(self):
         self.assertEqual(self.http("/export/1")[0],401)
-        z=zipfile.ZipFile(io.BytesIO(self.http("/export/1",cookie=self.login())[1]))
+        z=zipfile.ZipFile(io.BytesIO(self.http("/export/1?rev=1",cookie=self.login())[1]))
         self.assertEqual(set(z.namelist()),{"tg.txt","li.txt","x.txt"})
     def test_approval(self):
         with patch.object(jobs,"publish") as publish_mock:
@@ -137,3 +137,46 @@ class Studio(unittest.TestCase):
         with self.assertRaises(ValueError):jobs.action(req)
         jobs.action(dict(req,files=["b.jpg"]))
         self.assertEqual(server.state()["posts"][0]["data"]["files"],["b.jpg"])
+
+    def test_revision_bound_export(self):
+        sid=self.login()
+        with jobs.db() as c:jobs.add(c,"media",dict(files=["a.jpg","b.jpg"],ig="old"))
+        (server.MEDIA/"b.jpg").write_bytes(b"selected")
+        jobs.action(dict(id=2,rev=1,action="save",files=["b.jpg"],copy={"ig":"new"}))
+        for suffix in ("","?rev=1"):
+            self.assertEqual(self.http("/export/2"+suffix,cookie=sid)[0],409)
+        with zipfile.ZipFile(io.BytesIO(self.http("/export/2?rev=2",cookie=sid)[1])) as z:
+            self.assertEqual(z.namelist(),["1.jpg","ig.txt"])
+            self.assertEqual(z.read("ig.txt"),b"new")
+            self.assertEqual(z.read("1.jpg"),b"selected")
+
+    def test_search_before_limit(self):
+        with jobs.db() as c:
+            jobs.add(c,"media",dict(ig="Море",files=[]))
+            for _ in range(13):jobs.add(c,"research",self.example["data"])
+        self.assertEqual(server.state("section=media&q=море&page=5")["posts"][0]["id"],2)
+        self.assertEqual(server.state("section=research&page=2")["total"],14)
+        self.assertEqual(server.state("section=summary")["posts"],[])
+
+    def test_partial_media(self):
+        with jobs.db() as c:
+            jobs.enqueue(c,"media")
+            jobs.enqueue(c,"media")
+        with patch.object(jobs,"candidates",return_value=[(1,False,[])]*2), \
+             patch.object(jobs,"assemble",side_effect=[{"files":[]},ValueError("size")]), \
+             patch.object(jobs,"notify"):
+            jobs.generate()
+        result=server.state()["jobs"]
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["status"],"Готово 1 из 2 · Файл больше 600 МБ")
+
+    def test_conflict_and_active_counts(self):
+        sid=self.login()
+        with jobs.db() as c:
+            for n in range(15):jobs.add(c,"media",dict(ig=str(n),files=[]))
+        jobs.action(dict(action="reject",id=1,rev=1))
+        self.assertEqual(self.http("/action",self.req,cookie=sid)[0],409)
+        active=server.state("section=active&page=2")
+        self.assertEqual(len(active["posts"]),3)
+        self.assertEqual(active["counts"],dict(review=15,scheduled=0,media=15))
+        self.assertEqual(server.state("section=archive")["total"],1)

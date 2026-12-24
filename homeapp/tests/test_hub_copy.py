@@ -168,5 +168,9 @@ def test_real_hub_study_read_only(isolated_studio):
     path = f"/studio/courses/{cid}/lessons/0"
     assert client.get(path, headers={"Authorization": ""}).status_code == 401
     lesson = client.get(path).json()
-    assert set(lesson) == {"sections"} and len(lesson["sections"]) == 4
+    assert set(lesson) == {"sections"}
+    assert [part["label"] for part in lesson["sections"]] == [
+        "Теория", "Пример", "Задание", "Решение", "По шагам", "Термины", "Что прочитать"
+    ]
+    assert all(set(part) == {"label", "text"} for part in lesson["sections"])
     assert server.study.handle({"op": "catalog"}) == before

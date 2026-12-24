@@ -296,3 +296,27 @@ async def orbit_rules(body: OrbitRules):
 @router.post("/orbit/usage", dependencies=[Depends(writable)])
 async def orbit_usage(body: OrbitUsage):
     return await _orbit("POST", "/api", {"action": "usage", "uid": body.uid, "pid": body.pid, "cap": body.amount})
+
+
+UPDATE_TARGETS = ("hub", "homarr", "immich", "homeapp")
+
+
+@router.get("/updates/status")
+async def updates_status():
+    return (await _call("GET", "/updates/status"))[0]
+
+
+@router.post("/updates/{target}", dependencies=[Depends(writable)])
+async def updates_run(target: str):
+    if target not in UPDATE_TARGETS:
+        raise HTTPException(422, "unsupported target")
+    data, _ = await _call("POST", f"/updates/{target}", "LAB_TOKEN_CONTROL")
+    return JSONResponse(data, status_code=202)
+
+
+@router.post("/updates/{target}/fix", dependencies=[Depends(writable)])
+async def updates_fix(target: str):
+    if target not in UPDATE_TARGETS:
+        raise HTTPException(422, "unsupported target")
+    data, _ = await _call("POST", f"/updates/{target}/fix", "LAB_TOKEN_CONTROL")
+    return JSONResponse(data, status_code=202)

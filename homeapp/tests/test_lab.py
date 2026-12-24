@@ -52,3 +52,27 @@ def test_lab_job_id_validation(monkeypatch):
     _env(monkeypatch)
     assert client.get("/lab/jobs/abc", headers=TOKEN).status_code == 422
     assert client.get("/lab/jobs/" + "a" * 12, headers=TOKEN).status_code in (200, 404, 502)
+
+
+def test_updates_endpoints(monkeypatch):
+    _env(monkeypatch)
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, str(request.url)))
+        if request.method == "POST":
+            return httpx.Response(202, json={"job_id": "a" * 12, "state": "running", "action": "update/hub"})
+        return httpx.Response(200, json={"targets": [], "fix": None, "fix_enabled": True})
+
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(lab.httpx, "AsyncClient", lambda **kw: orig(transport=httpx.MockTransport(handler), **kw))
+    response = client.get("/lab/updates/status", headers=TOKEN)
+    assert response.status_code == 200 and response.json()["fix_enabled"] is True
+    assert client.post("/lab/updates/hub", headers=TOKEN).status_code == 202
+    assert client.post("/lab/updates/hub/fix", headers=TOKEN).status_code == 202
+    assert client.post("/lab/updates/evil", headers=TOKEN).status_code == 422
+    assert client.post("/lab/updates/evil/fix", headers=TOKEN).status_code == 422
+    assert ("POST", "http://lab.invalid/updates/hub") in seen
+    assert ("POST", "http://lab.invalid/updates/hub/fix") in seen

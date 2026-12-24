@@ -1,3 +1,4 @@
+from urllib.parse import parse_qs
 import connections as connectors
 import io,zipfile,threading,mimetypes,hmac
 from http.cookies import SimpleCookie
@@ -27,25 +28,69 @@ def probe():
     for name,url in connectors.homes().items():
         if url: checks[name]=connectors.home(name,url)=="Доступно"
 
-def state():
-    with j.db() as c:
-        posts=[dict(r) for r in c.execute("select id,kind,state,rev,data,due,targets from posts order by id desc")]
+def state(query=None):
+    opts=parse_qs(query or "",max_num_fields=12)
+    def param(key,default=""):
+        return opts.get(key,[default])[0]
+    with j.db(read_only=True) as c:
+        where=[]
+        args=[]
+        section=param("section")
+        if section in ("active","archive","media","research"):
+            op="not in" if section=="archive" else "in"
+            where.append(f"state {op} ('review','scheduled','unknown','sending')")
+            if section in ("media","research"):
+                where.append("kind=?")
+                args.append(section)
+        elif section=="summary":
+            where.append("0")
+        if param("id"):
+            where.append("id=?")
+            args.append(int(param("id")))
+        if param("status") not in ("","all"):
+            where.append("state=?")
+            args.append(param("status"))
+        term=param("q").strip().casefold()[:180]
+        if term:
+            def matches(raw):
+                item=json.loads(raw)
+                return any(term in str(item.get(k,"")).casefold()
+                           for k in ("title","source","check","tg","x","li","ig"))
+            c.create_function("matches",1,matches)
+            where.append("matches(data)")
+        clause=" where "+" and ".join(where) if where else ""
+        total=c.execute("select count(*) from posts"+clause,args).fetchone()[0]
+        size=min(48,max(1,int(param("size","12"))))
+        pages=max(1,(total+size-1)//size)
+        page=min(pages,max(1,int(param("page","1"))))
+        sql="select id,kind,state,rev,data,due,targets from posts"+clause+" order by id desc"
+        page_args=args
+        if opts:
+            sql+=" limit ? offset ?"
+            page_args=[*args,size,(page-1)*size]
+        posts=[dict(r) for r in c.execute(sql,page_args)]
         for p in posts:
             p["data"]=json.loads(p["data"])
             p["targets"]=json.loads(p["targets"])
         jobs=[dict(r) for r in c.execute("select id,kind,status,note from jobs order by id desc limit 20")]
         links=j.setting(c,"links",[[n,env(k)] for n,k in [
             ("Immich","IMMICH_LINK"),("Nextcloud","CLOUD_LINK"),("Collabora","OFFICE_LINK"),("Portainer","PORT_LINK")] if env(k)])
-        return dict(study=study.summary(c),posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
+        counts=dict(review=0,scheduled=0,media=0)
+        if section=="active":
+            for kind,status,n in c.execute("select kind,state,count(*) from posts"+clause+" group by kind,state",args):
+                if status in ("review","scheduled"):counts[status]+=n
+                if kind=="media":counts["media"]+=n
+        return dict(publicUrl=env("PUBLIC_URL",""),counts=counts,page=page,pages=pages,total=total,study=study.summary(c),posts=posts,jobs=jobs,links=links,health=checks.copy(),live=env("LIVE")=="1",
                     configured=configured(),research=j.setting(c,"research",[1,10]),media=j.setting(c,"media",[7,18]),
                     integrations={"DeepSeek":bool(env("DEEPSEEK_API_KEY")),"Hermes Gateway":bool(env("HERMES_URL") and env("HERMES_KEY")),
                         "Immich":bool(env("IMMICH_KEY")),"Ollama":bool(env("VISION_URL")),"Уведомления Telegram":all(connectors.alerts())},
                     channels={"tg":env("TG_CHANNEL",""),"ig":env("IG_ACCOUNT",""),"li":env("LI_PERSON",""),"x":env("X_NAME","")},
                     zone=env("TZ","Europe/Istanbul"))
 
-def package(pid):
-    with j.db() as c:
-        p=c.execute("select data from posts where id=?",(pid,)).fetchone()
+def package(pid,rev):
+    with j.db(read_only=True) as c:
+        p=c.execute("select data from posts where id=? and rev=?",(pid,rev)).fetchone()
+        if not p:return None
         data=json.loads(p[0])
     f=tempfile.SpooledTemporaryFile(max_size=2000000)
     with zipfile.ZipFile(f,"w") as z:
@@ -130,12 +175,19 @@ def app(e,start):
             with j.db() as c:
                 result["Web Push"]=("Подписок: "+str(len(j.setting(c,"devices",[])))) if env("PUSH_CONTACT") else "Не настроено"
             return send(body=result)
-        if path=="/state":return send(body=state())
+        if path=="/state":return send(body=state(e.get("QUERY_STRING")))
         if path=="/action" and method=="POST":
-            j.action(req)
+            try:j.action(req)
+            except ValueError as exc:
+                if str(exc)=="stale":return send("409 Conflict")
+                raise
             return send(body={"ok":True})
         if re.fullmatch(r"/export/\d+",path):
-            n,f=package(int(path.split("/")[-1]))
+            rev=parse_qs(e.get("QUERY_STRING","")).get("rev",["0"])[0]
+            result=package(int(path.split("/")[-1]),int(rev))
+            if not result:
+                return send("409 Conflict","Версия изменилась. Откройте материал заново.".encode(),"text/plain; charset=utf-8")
+            n,f=result
             headers.append(("Content-Disposition",'attachment; filename="post-'+path[8:]+'.zip"'))
             return send(body=FileWrapper(f,65536),mime="application/zip",size=n)
         if delivery or re.fullmatch(r"/media/[0-9a-f]{32}\.(?:jpg|mp4)",path):

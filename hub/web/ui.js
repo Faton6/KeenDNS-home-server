@@ -1,25 +1,82 @@
 const $=q=>document.querySelector(q), dlg=$('#dialog'), names={tg:'Telegram',x:'X',li:'LinkedIn',ig:'Instagram'}
 let data,page=location.hash.startsWith('#study')?6:0,timer,files=[],previous='',busy=false
 const pages=['Обзор','Исследования','Instagram','Архив','Сервисы','Настройки','viblearn']
-const states={review:'На проверке',scheduled:'Запланировано',sending:'Отправка',test:'Репетиция',posted:'Опубликовано',rejected:'Отклонено',unknown:'Проверьте профиль',checked:'Проверено вручную',exported:'Выгружено'}
+const states={review:'На проверке',scheduled:'Запланировано',sending:'Отправка',test:'Репетиция',posted:'Опубликовано',rejected:'Отложено',unknown:'Проверьте профиль',checked:'Проверено вручную',exported:'Выгружено'}
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(a,t,c='',id='')=>`<button type="button" class="${c}" data-a="${a}" data-id="${id}">${t}</button>`
 const fmt=t=>new Date(t*1000).toLocaleString('ru',{dateStyle:'short',timeStyle:'short'})
 function toast(t){clearTimeout(timer);let el=$('#toast');(dlg.open?dlg:document.body).append(el);el.textContent=t;el.hidden=false;timer=setTimeout(()=>{el.hidden=true;document.body.append(el)},4400)}
-function close(){document.body.append($('#toast'));dlg.close();dlg.replaceChildren()}
-dlg.oncancel=e=>{e.preventDefault();close()}
+function close(){current=null;shared=[];files=[];document.body.append($('#toast'));dlg.close();dlg.replaceChildren()}
+function hasChanges(){
+ return !!current && (JSON.stringify(files)!==JSON.stringify(current.data.files||[]) ||
+  [...dlg.querySelectorAll('textarea')].some(t=>t.value!==t.defaultValue))
+}
+function updateEditor(){
+ const zip=$('#zip')
+ if(!zip)return
+ const dirty=hasChanges()
+ if(dirty)zip.removeAttribute('href')
+ else zip.href='/export/'+current.id+'?rev='+current.rev
+ zip.setAttribute('aria-disabled',String(dirty))
+ $('#revision').textContent=dirty?'Не сохранено · сохраните изменения для ZIP':'Версия '+current.rev
+ const save=dlg.querySelector('[data-a=save]')
+ if(save)save.disabled=!dirty
+}
+function requestClose(){
+ if(!busy && (!hasChanges()||confirm('Закрыть без сохранения правок?')))close()
+}
+dlg.oninput=updateEditor
+dlg.oncancel=e=>{e.preventDefault();requestClose()}
+window.addEventListener('beforeunload',e=>{
+ if(hasChanges()||suspended){e.preventDefault();e.returnValue=''}
+})
+let suspended=false,sequence=0,listPage=1
+const sections=['active','research','media','archive']
+let requestedPost=Number(location.hash.match(/^#post-(\d+)$/)?.[1])
+
 async function api(url,body){
  let r=await fetch('/'+url,body?{method:'POST',headers:{'X-Home':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{})
- if(r.status===401){close();$('#login').hidden=false;$('#shell').hidden=true;data=null;throw Error(url==='login'?'Неверный пароль':'')}
+ if(r.status===401){
+ if(hasChanges()){dlg.close();suspended=true}
+ else if(!suspended)close()
+ $('#login').hidden=false;$('#shell').hidden=true;data=null;throw Error(url==='login'?'Неверный пароль':suspended?'Войдите снова, чтобы продолжить правку':'')}
+ if(r.status===409)throw Error('Материал изменился. Правки сохранены в этом окне. Скопируйте текст перед повторным открытием.')
  if(r.status===403&&url==='connections')throw Error('На сервере укажите PUBLIC_URL, совпадающий с HTTPS-адресом Studio')
  if(!r.ok)throw Error(r.status===429?'Слишком много попыток. Подождите минуту.':'Проверьте поля и срок. Если версия изменилась, откройте карточку заново.')
  return r.json()
 }
-async function refresh(force=false){
- try{let d=await api('state'),s=JSON.stringify(d)
- if(!force&&previous===s)return
- data=d;previous=s;$('#login').hidden=true;$('#shell').hidden=false;render()
- }catch(e){if(e.message&&force)toast(e.message)}
+async function refresh(force=false,success=''){
+ const ticket=++sequence
+ const section=sections[page]||'summary'
+ try{
+  const d=await api('state?section='+section+'&page='+listPage)
+  if(ticket!==sequence||(!force&&dlg.open))return
+  const snapshot=JSON.stringify(d)
+  if(!force&&previous===snapshot)return
+  const focus=document.activeElement
+  const restore=focus.dataset.a ? [focus.dataset.a,focus.dataset.id] : null
+  data=d;listPage=d.page;previous=snapshot
+  $('#login').hidden=true;$('#shell').hidden=false
+  render()
+  if(restore)Array.from(document.querySelectorAll('[data-a]')).find(el=>
+    el.dataset.a===restore[0]&&el.dataset.id===restore[1])?.focus({preventScroll:true})
+  if(suspended){
+   suspended=false;dlg.showModal();updateEditor()
+   toast('Правки восстановлены. При конфликте версии скопируйте текст перед закрытием.')
+  }else if(requestedPost){
+   const id=requestedPost;requestedPost=null
+   history.replaceState(null,'',location.pathname)
+   const result=await api('state?id='+id)
+   if(ticket!==sequence||dlg.open)return
+   if(result.posts.length)openPost(id,result.posts[0])
+   else toast('Материал больше недоступен')
+  }else if(success)toast(success)
+  return true
+ }catch(e){
+  if(ticket!==sequence||!force)return
+  if(success&&data)toast(success+' · список не обновился. Обновите страницу.')
+  else if(e.message)toast(e.message)
+ }
 }
 $('#login').onsubmit=async e=>{e.preventDefault();try{await api('login',{password:$('#password').value});$('#password').value='';await refresh(true)}catch(err){toast(err.message)}}
 $('#exit').onclick=async()=>{await api('logout',{});location.reload()}
@@ -51,30 +108,33 @@ function render(){
  if(page===5)html+=settings()
  else if(page===4)html+='<h2>Быстрый доступ</h2>'+services()
  else{
- if(!page)html+=`<section class="hero"><div><b>${active.filter(p=>p.state==='review').length}</b>На проверке</div><div><b>${active.filter(p=>p.state==='scheduled').length}</b>В плане</div><div><b>${active.filter(p=>p.kind==='media').length}</b>Instagram</div>${btn('collect','Собрать из Immich')}</section><h2>Очередь публикаций</h2>`
+ if(!page)html+=`<section class="hero"><div><b>${data.counts.review}</b>На проверке</div><div><b>${data.counts.scheduled}</b>В плане</div><div><b>${data.counts.media}</b>Instagram</div>${btn('collect','Собрать из Immich')}</section><h2>Очередь публикаций</h2>`
  if(page===1||page===2)html+=`<p class="padded">Еженедельная подготовка · ${schedule(page===1?'research':'media')} · ${esc(data.zone)}</p>`
  html+=`<div class="grid">${list.map(card).join('')||'<article>Здесь пока нет публикаций.</article>'}</div>`
- if(page!==3&&data.jobs.length)html+='<h2>Последние задания</h2>'+data.jobs.filter(j=>!page||j.kind===(page===1?'research':'media')).slice(0,6).map(j=>`<div class="row line"><span>${j.kind==='media'?'Instagram':'Исследования'} · №${j.id}</span><small>${esc(({running:(j.kind==='media'&&j.note)||'Подготовка…',queued:'В очереди',done:'Готово'})[j.status]||j.status)}</small>${['done','queued','running'].includes(j.status)?'':btn('retry','Повторить','soft',j.id)}</div>`).join('')
+ if(data.pages>1)html+='<div class="row pager">'+(data.page>1?btn('list','← Назад','soft',data.page-1):'')+'<span>Страница '+data.page+' из '+data.pages+'</span>'+(data.page<data.pages?btn('list','Далее →','soft',data.page+1):'')+'</div>'
+ if(page!==3&&data.jobs.length)html+='<h2>Последние задания</h2>'+data.jobs.filter(j=>!page||j.kind===(page===1?'research':'media')).slice(0,6).map(j=>`<div class="row line"><span>${j.kind==='media'?'Instagram':'Исследования'} · №${j.id}</span><small>${esc(({running:(j.kind==='media'&&j.note)||'Подготовка…',queued:'В очереди',done:'Готово'})[j.status]||j.status)}</small>${['done','queued','running'].includes(j.status)?'':btn('retry',j.kind==='media'?'Собрать заново':'Повторить','soft',j.id)}</div>`).join('')
  if(!page)html+='<h2>Домашние сервисы</h2>'+services()
  }
  $('#view').innerHTML=html
 }
-function modal(title,body){if(dlg.open)close();dlg.innerHTML=`<div class="row"><h2>${esc(title)}</h2>${btn('close','Закрыть','plain')}</div>`+body;dlg.showModal();dlg.scrollTop=0}
-function shots(){ shared=[]; $('#shots').innerHTML=files.map((f,i)=>`<div>${media(f,true)}<div class="row">${i?btn('left','← Раньше','soft',i):'<small>Обложка</small>'}${files.length>1?btn('drop','Убрать','plain',i):''}</div></div>`).join('')}
-let current,shared=[]
-function openPost(id){
- const p=current=data.posts.find(a=>a.id===id),d=p.data,edit=p.state==='review'
+function modal(title,body){if(dlg.open)close();dlg.innerHTML=`<div class="row"><h2 id="modalTitle">${esc(title)}</h2>${btn('close','Закрыть','plain')}</div>`+body;dlg.setAttribute("aria-labelledby","modalTitle");dlg.showModal();dlg.scrollTop=0}
+function shots(){ updateEditor();shared=[]; $('#shots').innerHTML=files.map((f,i)=>`<div>${media(f,true)}<div class="row">${i?btn('left','← Раньше','soft',i):'<small>Обложка</small>'}${files.length>1?btn('drop','Убрать','plain',i):''}</div></div>`).join('')}
+let current=null,shared=[]
+function openPost(id,post){
+ const p=current=post||data.posts.find(a=>a.id===id),d=p.data,edit=p.state==='review'
  files=[...(d.files||[])]
  const keys=d.files?['ig']:['tg','x','li']
- const personal=files.length&&!data.configured.ig
+ const personal=edit&&files.length&&!data.configured.ig
  modal(d.title,`<p class="padded">${esc(d.check)}</p>${d.source&&/^https:\/\//.test(d.source)?`<a href="${esc(d.source)}" target="_blank" rel="noreferrer">Первоисточник ↗</a>`:''}
  ${files.length?'<div class="shots" id="shots"></div>':''}
- ${keys.map(k=>`<label>${names[k]} · ${esc(data.channels[k])}</label><textarea id="copy-${k}" rows="${k==='x'?4:k==='ig'?4:9}" ${edit?'':'readonly'}>${esc(d[k])}</textarea>`).join('')}
+ ${keys.map(k=>`<label for="copy-${k}">${names[k]} · ${esc(data.channels[k])}</label><textarea id="copy-${k}" rows="${k==='x'?4:k==='ig'?4:9}" ${edit?'':'readonly'}>${esc(d[k])}</textarea>`).join('')}
  ${d.next?`<details><summary>Следующие темы</summary><p>${esc(d.next)}</p></details>`:''}
  ${personal?'<p>Личный аккаунт · скопируйте подпись и передайте файлы в Instagram. Подтвердите публикацию в самом Instagram.</p>':edit?`<h2>Площадки</h2><div class="row">${keys.map(k=>`<label><input type="checkbox" name="dest" value="${k}" ${data.live&&!data.configured[k]?'disabled':'checked'}> ${names[k]}</label>`).join('')}</div>
- <label>Когда отправить · время устройства</label><input type="datetime-local" id="due"><small>Оставьте пустым для немедленной отправки. ZIP содержит последнюю сохранённую версию.</small>`:`<p>${states[p.state]} ${p.due?fmt(p.due):''} ${esc(Object.entries(p.targets).map(([k,v])=>names[k]+' '+v).join(' · '))}</p>`}
- <footer>${edit?(personal?btn('share','Поделиться')+btn('caption','Копировать подпись','soft'):btn('approve',data.live?'Опубликовать':'Провести репетицию'))+btn('save','Сохранить','soft')+btn('reject','Отклонить','danger')+btn('exported','В архив','plain'):p.state==='scheduled'?btn('cancel','Отменить отправку','danger'):p.state==='rejected'?btn('restore','Вернуть'):p.state==='unknown'?btn('resolve','Проверено вручную'):''}
- <a class="btn soft" download href="/export/${id}">Скачать ZIP</a></footer>`)
+ <label for="due">Когда отправить · время устройства</label><input type="datetime-local" id="due"><small>Оставьте пустым для немедленной отправки. ZIP содержит последнюю сохранённую версию.</small>`:`<p>${states[p.state]} ${p.due?fmt(p.due):''} ${esc(Object.entries(p.targets).map(([k,v])=>names[k]+' '+v).join(' · '))}</p>`}
+ <div class="savebar"><small id="revision" role="status"></small>${edit?btn('save','Сохранить'):''}</div>
+ <footer>${edit?(personal?btn('share','Поделиться')+btn('caption','Копировать подпись','soft'):btn('approve',data.live?'Опубликовать':'Провести репетицию'))+btn('reject','В архив','plain')+(personal?btn('exported','Отметить выгруженным','soft'):''):p.state==='scheduled'?btn('cancel','Отменить отправку','danger'):p.state==='rejected'?btn('restore','Вернуть'):p.state==='unknown'?btn('resolve','Проверено вручную'):''}
+ <a class="btn soft" id="zip" download>Скачать ZIP</a></footer>`)
+ updateEditor()
  if(files.length){shots();if(!edit)dlg.querySelectorAll('.shots button').forEach(b=>b.remove())}
 }
 document.addEventListener('click',async e=>{
@@ -106,7 +166,7 @@ document.addEventListener('click',async e=>{
  if(a==='saveKeys'&&!!values.ALERT_OWNER!==!!values.ALERT_BOT)return toast('Заполните оба поля Telegram')
  const r=await api('connections',{action:a,password,values})
  if(r.code)modal('Привязка на 5 минут',`<p>На компьютере Hermes из папки проекта запустите</p><code>python3 hermes/connect.py ${esc(location.origin)}</code><p>Введите код только в терминале</p><input readonly value="${esc(r.code)}">`)
- else{close();await refresh(true);toast('Готово')}
+ else{close();await refresh(true,'Готово')}
  }catch(err){toast(err.message||'Проверьте пароль Studio')}
  finally{busy=false}
  return}
@@ -131,14 +191,27 @@ document.addEventListener('click',async e=>{
  }catch(err){if(err.name!=='AbortError')toast('Передача недоступна. Сохраните ZIP')}
  finally{busy=false;b.textContent='Поделиться'}
  return}
- if(a==='page'){page=id;history.replaceState(null,'',id===6?'#study':'/');render();window.scrollTo(0,0);return}
- if(a==='close')return close()
+ if(a==='page'||a==='list'){
+  const oldPage=page,oldList=listPage
+  if(a==='page'){page=id;listPage=1}else listPage=id
+  busy=true
+  try{
+   if(await refresh(true)){
+    history.replaceState(null,'',page===6?'#study':'/')
+    window.scrollTo(0,0)
+   }else{page=oldPage;listPage=oldList}
+  }finally{busy=false}
+  return
+ }
+ if(a==='close')return requestClose()
+ if(['exported','reject'].includes(a)&&hasChanges())return toast('Сначала сохраните изменения')
+ if(a==='exported'&&!confirm('Файлы уже переданы? Вернуть материал на проверку будет нельзя.'))return
  if(a==='open')return openPost(id)
  if(a==='left'){[files[id],files[id-1]]=[files[id-1],files[id]];return shots()}
  if(a==='drop'){files.splice(id,1);return shots()}
  if(a==='add')return $('#links').insertAdjacentHTML('beforeend',editLink())
  if(a==='remove')return b.parentNode.remove()
- if(a==='idea')return modal('Новая идея',`<label>Рубрика</label><select id="type"><option value="/paper">Научная статья</option><option value="/project">Мой проект</option><option value="/win">Достижение</option></select><label>Материал</label><textarea rows="7" maxlength="6900" id="note" placeholder="Ссылка на статью или заметка. Оставьте пустым для поиска свежей работы."></textarea><footer>${btn('create','Подготовить черновик')}</footer>`)
+ if(a==='idea')return modal('Новая идея',`<label for="type">Рубрика</label><select id="type"><option value="/paper">Научная статья</option><option value="/project">Мой проект</option><option value="/win">Достижение</option></select><label for="note">Материал</label><textarea rows="7" maxlength="6900" id="note" placeholder="Ссылка на статью или заметка. Оставьте пустым для поиска свежей работы."></textarea><footer>${btn('create','Подготовить черновик')}</footer>`)
  let req={action:a,id}
  if(a==='settings'){
  for(const k of ['research','media'])req[k]=Array.from(document.querySelectorAll('#'+k+' select'),s=>Number(s.value))
@@ -152,6 +225,7 @@ document.addEventListener('click',async e=>{
  }
  req={action:'generate',kind:a==='create'?'research':'media',note}
  }else if(a!=='retry'){
+ if(!dlg.open||!current)return
  req.id=current.id;req.rev=current.rev
  if(a==='save'||a==='approve'){
  req.copy=Object.fromEntries(Array.from(dlg.querySelectorAll('textarea'),t=>[t.id.slice(5),t.value]));req.files=files
@@ -163,9 +237,26 @@ document.addEventListener('click',async e=>{
  }}
  }
  busy=true
- try{await api('action',req);close();await refresh(true);toast(req.action==='generate'?'Задание добавлено':'Готово')}
+ try{
+  dlg.inert=true
+  await api('action',req)
+  dlg.inert=false
+  close()
+  const fresh=await refresh(true,req.action==='generate'?'Задание в очереди':'Готово')
+  if(a==='save'&&fresh){
+   let post=data.posts.find(p=>p.id===req.id)
+   if(!post){
+    try{post=(await api('state?id='+req.id)).posts[0]}
+    catch{if(data)toast('Сохранено · откройте материал повторно');return}
+   }
+   if(post?.rev===req.rev+1){
+    openPost(req.id)
+    toast('Сохранено · ZIP обновлён')
+   }else toast('Сохранено · версия уже изменилась, проверьте материал')
+  }
+ }
  catch(err){if(err.message)toast(err.message)}
- finally{busy=false}
+ finally{busy=false;dlg.inert=false}
 })
 refresh(true)
-setInterval(()=>{if(data&&!dlg.open&&page!==6&&page!==5&&!document.hidden)refresh()},6000)
+setInterval(()=>{if(data&&!busy&&!dlg.open&&page!==6&&page!==5&&!document.hidden)refresh()},6000)

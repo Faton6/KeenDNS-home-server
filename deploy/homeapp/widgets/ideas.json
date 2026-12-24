@@ -10,15 +10,54 @@
     }
   },
   "requests": {
+    "slot": {
+      "kind": "action",
+      "path": "/studio/slot",
+      "permission": "full",
+      "method": "POST",
+      "confirmation": "Изменить время подготовки? Сегодняшнее задание может начаться сразу.",
+      "invalidates": [
+        "state"
+      ],
+      "body": {
+        "kind": {
+          "$param": "kind"
+        },
+        "day": {
+          "$param": "day"
+        },
+        "hour": {
+          "$param": "hour"
+        },
+        "oldDay": {
+          "$param": "oldDay"
+        },
+        "oldHour": {
+          "$param": "oldHour"
+        }
+      }
+    },
     "state": {
       "path": "/studio/state",
       "permission": "full",
-      "cacheSeconds": 0
+      "cacheSeconds": 0,
+      "query": {
+        "section": "summary"
+      }
     },
     "inbox": {
       "path": "/studio/ideas",
       "permission": "full",
-      "cacheSeconds": 0
+      "cacheSeconds": 0,
+      "trigger": "manual",
+      "query": {
+        "page": {
+          "$param": "page"
+        },
+        "view": {
+          "$param": "view"
+        }
+      }
     },
     "remember": {
       "kind": "action",
@@ -72,7 +111,7 @@
       "path": "/studio/retry",
       "permission": "full",
       "method": "POST",
-      "confirmation": "Повторить задание с исходными данными и настроенными подключениями?",
+      "confirmation": "Запустить новое задание? Для Instagram будет выполнен новый подбор по библиотеке.",
       "invalidates": [
         "state"
       ],
@@ -84,5 +123,5 @@
     }
   },
   "options": {},
-  "template": "<Stack h=\"100%\" gap={6} p={4}>\n  <Group justify=\"space-between\" gap={6} wrap=\"nowrap\">\n    <Text size=\"md\" fw={700}>Агент</Text>\n    <SegmentedControl bind=\"area\" defaultValue=\"ideas\" size=\"xs\" data={[{value:\"ideas\",label:\"Идеи\"},{value:\"jobs\",label:\"Задания\"},{value:\"settings\",label:\"Подключения\"}]}/>\n    <RefreshButton />\n  </Group>\n  {!status.state?.ok ? <Text size=\"sm\">{status.state?.loading ? \"Загрузка…\" : \"Студия недоступна\"}</Text> :\n   <ScrollArea style={{flex:1,minHeight:0}} type=\"auto\">\n    {inputs.area === \"settings\" ? <Stack gap=\"xs\">\n      <Text fw={600} size=\"sm\">Подготовка по расписанию · {data.state.zone}</Text>\n      <Group gap=\"md\"><Text size=\"sm\">Исследования · {data.state.research}</Text><Text size=\"sm\">Instagram · {data.state.media}</Text></Group>\n      <Divider/>\n      {data.state.integrations.map(i => <Group key={i.name} justify=\"space-between\"><Text size=\"sm\">{i.name}</Text><Badge color={i.ready ? \"teal\" : \"gray\"} variant=\"light\">{i.ready ? \"Настроено\" : \"Нет настроек\"}</Badge></Group>)}\n      <Text size=\"xs\" c=\"dimmed\">Показано наличие настроек. Доступность сервисов проверяется отдельно.</Text>\n    </Stack> : inputs.area === \"jobs\" ? <Stack gap=\"xs\">\n      {data.state.jobs.length === 0 ? <Text size=\"sm\">Заданий пока нет.</Text> : null}\n      {data.state.jobs.map(j => <Group key={j.id} gap={6} wrap=\"nowrap\">\n        <Stack gap={1} style={{flex:1}}><Text size=\"sm\" fw={600}>{j.label} · №{j.id}</Text><Text size=\"sm\" c={j.retry ? \"orange\" : \"dimmed\"}>{j.status}</Text></Stack>\n        {j.retry && data.state.writes && (j.kind === \"media\" ? data.state.immich : data.state.hermes) ? <ActionButton size=\"xs\" requestId=\"retry\" variant=\"light\" params={{id:j.id}}>Повторить</ActionButton> : null}\n      </Group>)}\n    </Stack> :\n    <Stack gap={8}>\n      <SegmentedControl bind=\"kind\" defaultValue=\"paper\" size=\"xs\" data={[{value:\"paper\",label:\"Статья\"},{value:\"project\",label:\"Проект\"},{value:\"win\",label:\"Достижение\"},{value:\"media\",label:\"Instagram\"}]}/>\n      {inputs.kind === \"media\" ? <Stack gap={6}><Text size=\"sm\">Подобрать фото и видео из Immich для личного аккаунта. Оригиналы останутся без изменений.</Text>\n        <ActionButton requestId=\"generate\" disabled={!data.state.immich || !data.state.writes} size=\"sm\" params={{kind:\"media\",note:\"\"}}>Собрать варианты</ActionButton>\n        <Text size=\"xs\">Подготовка · {data.state.media} · {data.state.zone}</Text></Stack> :\n       <Stack gap={6}>\n        <Text size=\"sm\">{inputs.kind === \"project\" ? \"Какую задачу решили, что выбрали и как проверили?\" : inputs.kind === \"win\" ? \"Что произошло, каков ваш вклад и следующий шаг?\" : \"Ссылка на исследование или идея для практической проверки\"}</Text>\n        <Textarea size=\"sm\" bind=\"note\" defaultValue=\"\" minRows={2} maxRows={5} autosize placeholder=\"Запишите идею…\"/>\n        <Group gap=\"xs\">\n          <ActionButton requestId=\"remember\" size=\"xs\" disabled={!data.state.writes || !(inputs.note ?? \"\").trim() || (inputs.note ?? \"\").length > 1800} params={{kind:inputs.kind ?? \"paper\",note:inputs.note ?? \"\"}} successMessage=\"Идея сохранена\">Сохранить идею</ActionButton>\n          <Text size=\"xs\" c=\"dimmed\">{(inputs.note ?? \"\").length} / 1800</Text>\n        </Group>\n        <Text size=\"xs\" c=\"dimmed\">{data.state.hermes ? \"Выберите сохранённую идею для подготовки черновика.\" : \"Hermes не настроен. Идеи сохраняются локально.\"}</Text>\n       </Stack>}\n      <Divider/>\n      {!status.inbox?.ok ? <Text size=\"sm\">Входящие недоступны</Text> :\n       data.inbox.ideas.length === 0 ? <Text size=\"sm\" c=\"dimmed\">Сохранённых идей пока нет.</Text> :\n       data.inbox.ideas.map(i => <Stack gap={2} key={i.id}>\n        <Text size=\"xs\" fw={600}>{i.label} · {i.created.slice(0,10)}{i.archived ? \" · Архив\" : \"\"}</Text>\n        <Text size=\"sm\" style={{overflowWrap:\"anywhere\"}}>{i.note}</Text>\n        {!i.archived && data.state.writes ? <Group gap={4}>\n          {data.state.hermes ? <ActionButton size=\"xs\" requestId=\"generate\" params={{kind:i.kind,note:i.note}}>Подготовить</ActionButton> : null}\n          <ActionButton size=\"xs\" requestId=\"archive\" variant=\"subtle\" params={{id:i.id}}>В архив идей</ActionButton>\n        </Group> : null}\n       </Stack>)}\n    </Stack>}\n   </ScrollArea>}\n</Stack>"
+  "template": "<Stack h=\"100%\" gap={6} p={4}>\n  <Group justify=\"space-between\" gap={6}>\n    <Text size=\"md\" fw={700}>Агент</Text>\n    <SegmentedControl bind=\"area\" defaultValue=\"ideas\" size=\"sm\" data={[{value:\"ideas\",label:\"Идеи\"},{value:\"jobs\",label:\"Задания\"},{value:\"settings\",label:\"Подключения\"}]}/>\n    <RefreshButton />\n  </Group>\n  {!status.state?.ok ? <Text size=\"sm\">{status.state?.loading ? \"Загрузка…\" : \"Студия недоступна\"}</Text> :\n   <ScrollArea style={{flex:1,minHeight:0}} type=\"auto\">\n    {inputs.area === \"settings\" ? <Stack gap=\"xs\">\n      <Text fw={600} size=\"sm\">Подготовка по расписанию · {data.state.zone}</Text>\n      <Group gap=\"md\"><Text size=\"sm\">Исследования · {data.state.research}</Text><Text size=\"sm\">Instagram · {data.state.media}</Text></Group>\n      <Divider/>\n      {data.state.writes ? <Stack gap={6}>\n      <Select size=\"sm\" bind=\"scheduleKind\" defaultValue=\"research\" allowDeselect={false} data={[{value:\"research\",label:\"Исследования\"},{value:\"media\",label:\"Instagram\"}]}/>\n      {[data.state.slots[inputs.scheduleKind ?? \"research\"]].map(slot => <Group gap={5} wrap=\"nowrap\">\n        <Select bind=\"day\" resetKey={(inputs.scheduleKind ?? \"research\")+slot.join(\"-\")} size=\"xs\" style={{flex:1}} defaultValue={String(slot[0])} allowDeselect={false}\n          data={[\"Выкл.\",\"Пн\",\"Вт\",\"Ср\",\"Чт\",\"Пт\",\"Сб\",\"Вс\"].map((label,i)=>({label:label,value:String(i)}))}/>\n        <NumberInput bind=\"hour\" resetKey={(inputs.scheduleKind ?? \"research\")+slot.join(\"-\")} size=\"xs\" w={74} min={0} max={23} defaultValue={slot[1]}/>\n        <ActionButton requestId=\"slot\" size=\"xs\" params={{kind:inputs.scheduleKind ?? \"research\",day:inputs.day ?? String(slot[0]),hour:inputs.hour ?? slot[1],oldDay:slot[0],oldHour:slot[1]}}>Сохранить</ActionButton>\n      </Group>)}\n      </Stack> : <Text size=\"sm\">Только просмотр · изменение расписания отключено</Text>}\n      {data.state.integrations.map(i => <Group key={i.name} justify=\"space-between\"><Text size=\"sm\">{i.name}</Text><Badge color={i.ready ? \"teal\" : \"gray\"} variant=\"light\">{i.ready ? \"Настроено\" : \"Нет настроек\"}</Badge></Group>)}\n      <Text size=\"xs\" c=\"dimmed\">Показано наличие настроек. Доступность сервисов проверяется отдельно.</Text>\n    </Stack> : inputs.area === \"jobs\" ? <Stack gap=\"xs\">\n      {data.state.jobs.length === 0 ? <Text size=\"sm\">Заданий пока нет.</Text> : null}\n      {data.state.jobs.map(j => <Group key={j.id} gap={6} wrap=\"nowrap\">\n        <Stack gap={1} style={{flex:1}}><Text size=\"sm\" fw={600}>{j.label} · №{j.id}</Text><Text size=\"sm\" c={j.retry ? \"orange\" : \"dimmed\"}>{j.status}</Text></Stack>\n        {j.retry && data.state.writes && (j.kind === \"media\" ? data.state.immich : data.state.hermes) ? <ActionButton size=\"xs\" requestId=\"retry\" variant=\"light\" params={{id:j.id}}>{j.kind===\"media\"?\"Собрать заново\":\"Повторить\"}</ActionButton> : null}\n      </Group>)}\n    </Stack> :\n    <Stack gap={8}>\n      <SegmentedControl bind=\"kind\" defaultValue=\"paper\" size=\"sm\" style={{maxWidth:\"100%\",overflowX:\"auto\"}} data={[{value:\"paper\",label:\"Статья\"},{value:\"project\",label:\"Проект\"},{value:\"win\",label:\"Достижение\"},{value:\"media\",label:\"Instagram\"}]}/>\n      {inputs.kind === \"media\" ? <Stack gap={6}><Text size=\"sm\">Подобрать фото и видео из Immich для личного аккаунта. Оригиналы останутся без изменений.</Text>\n        <ActionButton requestId=\"generate\" disabled={!data.state.immich || !data.state.writes} size=\"sm\" params={{kind:\"media\",note:\"\"}}>Собрать варианты</ActionButton>\n        <Text size=\"xs\">Подготовка · {data.state.media} · {data.state.zone}</Text></Stack> :\n       <Stack gap={6}>\n        <Text size=\"sm\">{inputs.kind === \"project\" ? \"Какую задачу решили, что выбрали и как проверили?\" : inputs.kind === \"win\" ? \"Что произошло, каков ваш вклад и следующий шаг?\" : \"Ссылка на исследование или идея для практической проверки\"}</Text>\n        <Textarea size=\"sm\" bind=\"note\" defaultValue=\"\" minRows={2} maxRows={5} autosize placeholder=\"Запишите идею…\"/>\n        <Group gap=\"xs\">\n          <ActionButton requestId=\"remember\" size=\"xs\" disabled={!data.state.writes || !(inputs.note ?? \"\").trim() || (inputs.note ?? \"\").length > 1800} params={{kind:inputs.kind ?? \"paper\",note:inputs.note ?? \"\"}} successMessage=\"Идея сохранена\">Сохранить идею</ActionButton>\n          <Text size=\"xs\" c=\"dimmed\">{(inputs.note ?? \"\").length} / 1800</Text>\n        </Group>\n        <Text size=\"xs\" c=\"dimmed\">{data.state.hermes ? \"Выберите сохранённую идею для подготовки черновика.\" : \"Студия не подключена к Hermes Gateway. Идеи сохраняются локально.\"}</Text>\n       </Stack>}\n      <Divider/>\n      <SegmentedControl bind=\"ideaView\" size=\"sm\" defaultValue=\"active\" data={[{value:\"active\",label:\"Активные\"},{value:\"archive\",label:\"Архив идей\"}]}/>\n      {data.remember ? <Text size=\"sm\">№{data.remember.id} · {data.remember.result===\"restored\"?\"Возвращено из архива\":data.remember.result===\"existing\"?\"Уже сохранено\":\"Сохранено\"}</Text> : null}\n      <Pagination bind=\"ideaPage\" defaultValue={1} total={data.inbox?.pages ?? inputs.ideaPage ?? 1} resetKey={inputs.ideaView ?? \"active\"}\n        size=\"sm\" siblings={0} style={{display:(data.inbox?.pages ?? 1)>1?\"flex\":\"none\"}}/>\n      <SubFetch requestId=\"inbox\" params={{page:inputs.ideaPage ?? 1,view:inputs.ideaView ?? \"active\"}} loadingLabel=\"Загрузка идей…\" errorMessage=\"Не удалось загрузить идеи\">\n       {inbox => <Stack gap=\"sm\">{!inbox.ideas.length ? <Text size=\"sm\" c=\"dimmed\">В этом списке пока нет идей.</Text> :\n       inbox.ideas.map(i => <Stack gap={2} key={i.id}>\n        <Text size=\"xs\" fw={600}>{i.label} · {i.created.slice(0,10)}{i.archived ? \" · Архив\" : \"\"}</Text>\n        <Text size=\"sm\" style={{overflowWrap:\"anywhere\"}}>{i.note}</Text>\n        {!i.archived && data.state.writes ? <Group gap={4}>\n          {data.state.hermes ? <ActionButton size=\"xs\" requestId=\"generate\" params={{kind:i.kind,note:i.note}}>Подготовить</ActionButton> : null}\n          <ActionButton size=\"xs\" requestId=\"archive\" variant=\"subtle\" params={{id:i.id}}>В архив идей</ActionButton>\n        </Group> : null}\n        {i.archived && data.state.writes ? <ActionButton requestId=\"remember\" params={{kind:i.kind,note:i.note}}>Восстановить</ActionButton> : null}\n       </Stack>)}</Stack>}\n      </SubFetch>\n    </Stack>}\n   </ScrollArea>}\n</Stack>"
 }

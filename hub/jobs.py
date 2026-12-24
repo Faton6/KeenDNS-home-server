@@ -7,12 +7,12 @@ except Exception: TZ=timezone(timedelta(hours=3))
 def now():return datetime.now(TZ)
 def dump(x):return json.dumps(x,ensure_ascii=False)
 @contextlib.contextmanager
-def db():
+def db(*, read_only=False):
     conn=sqlite3.connect(DATA/"hub.sqlite",timeout=10)
     conn.row_factory=sqlite3.Row
     try:
         with conn:
-            conn.execute("begin immediate")
+            conn.execute("begin" if read_only else "begin immediate")
             yield conn
     finally:conn.close()
 
@@ -38,6 +38,10 @@ def put(c,name,val):
     c.execute("insert or replace into settings values(?,?)",(name,dump(val)))
 def enqueue(c,kind,note="",stamp=None):
     if kind not in ("research","media"):raise ValueError()
+    if stamp is None:
+        duplicate=c.execute("""select 1 from jobs where kind=? and status in ('queued','running')
+            and (kind='media' or note=?)""",(kind,note[:7000])).fetchone()
+        if duplicate:return
     c.execute("insert or ignore into jobs(kind,note,status,stamp) values(?,?,'queued',?)",(kind,note[:7000],stamp))
 def context():
     return hashlib.sha256(dump([env(k) for k in ("LIVE","TG_BOT","TG_CHANNEL","X_TOKEN","LI_TOKEN","LI_PERSON","IG_TOKEN","IG_ACCOUNT","PUBLIC_URL")]).encode()).hexdigest()
@@ -51,7 +55,7 @@ def action(req):
         if op=="retry":
             j=c.execute("select * from jobs where id=?",(req["id"],)).fetchone()
             if not j or j["status"] in ("running","queued","done"):raise ValueError()
-            enqueue(c,j["kind"],j["note"])
+            enqueue(c,j["kind"],"" if j["kind"]=="media" else j["note"])
             return
         if op=="slot":
             kind=req["kind"]
@@ -149,14 +153,18 @@ def generate():
             progress("Чтение ленты Immich")
             choices=candidates({a for p in archive for a in p.get("assets",[])},progress)
             if not choices:status="Нет новых подходящих кадров"
+            completed=0
             for position,(day,video,items) in enumerate(choices,1):
                 progress(f"Обработка подборки {position} из {len(choices)}")
                 try:
                     d=assemble(day,video,items)
                     with db() as c:add(c,kind,d)
+                    completed+=1
                 except Exception as exc:
                     reasons={"download":"Проверьте доступ к оригиналам Immich","size":"Файл больше 600 МБ","empty":"Пустой результат FFmpeg"}
                     status=reasons.get(str(exc),"Сбой обработки медиа · "+type(exc).__name__)
+            if 0 < completed < len(choices):
+                status=f"Готово {completed} из {len(choices)} · {status}"
     except Exception as e:
         status=("Проверьте Hermes и источник" if kind=="research" else "Проверьте Immich и ключ")+" · "+type(e).__name__
         if getattr(e,"response",None) is not None:status+=" HTTP "+str(e.response.status_code)

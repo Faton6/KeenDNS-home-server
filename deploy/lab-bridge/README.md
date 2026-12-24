@@ -24,3 +24,13 @@ hermes-gateway.service и omniroute.service; чтение gateway_state.json и
 OmniRoute-адаптер входит в штатный `/api` под сессией (пароль из
 ~/.omniroute/.env), токены/секреты наружу не возвращаются; запросы и тела
 не логируются, в /omniroute/errors — только сообщения журнала уровня warn/error.
+
+Обновления сервисов и ИИ-воркер:
+- GET /updates/status — по целям hub/homarr/immich/homeapp: идёт ли обновление, последний
+  результат (state, exit, время, хвост вывода), последний запуск ИИ-воркера;
+- POST /updates/{target} — запуск sudo-скрипта /opt/lab-bridge/scripts/update-{target}.sh
+  (job, 202; повтор во время выполнения → 409); скрипты root-owned и разрешены в sudoers;
+- POST /updates/{target}/fix — ИИ-воркер: POST /p/<HERMES_FIX_PROFILE>/v1/runs в Hermes gateway
+  (ключ HERMES_FIX_KEY из /etc/lab-bridge.env, тот же, что у чата) с контекстом ошибки; фоновый
+  опрос статуса run (до 30 мин), результат — в /updates/status (поле fix) и в audit.log.
+- Последние результаты хранятся в /var/lib/lab-bridge/updates.json (переживают рестарт).
