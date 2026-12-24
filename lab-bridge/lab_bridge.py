@@ -253,6 +253,8 @@ def omni_login():
             omni_session["blocked_until"] = time.time() + wait
             raise RuntimeError(f"вход в OmniRoute заблокирован после неудачных попыток, повтор через {wait} с") from None
         if error.code == 401:
+            # не копим неудачные попытки: пауза перед следующим логином
+            omni_session["blocked_until"] = time.time() + 180
             raise RuntimeError("OmniRoute отклонил пароль входа (проверьте INITIAL_PASSWORD)") from None
         raise RuntimeError(f"OmniRoute login HTTP {error.code}") from None
     except (urllib.error.URLError, OSError):
