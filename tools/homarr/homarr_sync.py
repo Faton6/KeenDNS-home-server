@@ -119,7 +119,7 @@ for i in b["items"]:
         assert i["integrationIds"] == [
             x["id"] for x in integrations() if x["kind"] == "ical" and x["name"] == "Студия · План"
         ]
-assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel") for i in b["items"])
+assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel", "mediaServer") for i in b["items"])
 os.umask(0o077)
 if sys.argv[1] == "--check":
     print("ACL and preview checked. No board mutation.")
@@ -301,7 +301,7 @@ b = home()
 item_ids = {i["id"] for i in b["items"]}
 assert set(ids) <= item_ids and len(ids) == 10, "managed widgets changed"
 extras = [i for i in b["items"] if i["id"] not in set(ids)]
-assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel") for i in b["items"])
+assert all(i["kind"] in ("immich-serverStats", "customApi", "calendar", "iframe", "immich-albumCarousel", "mediaServer") for i in b["items"])
 print("managed items:", len(ids), "owner extras:", [i["kind"] for i in extras])
 print("layout is owner-managed; positions are not rewritten by sync")
 private()

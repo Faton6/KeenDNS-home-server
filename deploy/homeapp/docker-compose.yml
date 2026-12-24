@@ -50,6 +50,35 @@ services:
       - /var/lib/homeapp/chat:/data
 
 
+  navidrome:
+    image: navidrome/navidrome@sha256:3df0fca81d2b81d3ccff31ab654dff091f87925aaf88ff1724fc4a6baed2e04f
+    container_name: navidrome
+    user: "1000:1000"
+    restart: unless-stopped
+    networks:
+      - homeapp
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_PORT: "4533"
+      ND_ENABLEEXTERNALSERVICES: "false"
+      ND_ENABLESHARING: "false"
+      ND_ENABLESCROBBLING: "false"
+      ND_LASTFMENABLED: "false"
+      ND_LISTENBRAINZENABLED: "false"
+      ND_DEFAULTDOWNLOADSIZE: "0"
+    volumes:
+      - /media/debian/service_disk/media/music:/music:ro
+      - /media/debian/service_disk/homeapp/navidrome:/data
+    expose:
+      - "4533"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
 networks:
   homeapp:
     name: homeapp
