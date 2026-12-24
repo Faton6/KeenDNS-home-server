@@ -195,3 +195,104 @@ async def orbit_state():
 @router.post("/orbit/change", dependencies=[Depends(writable)])
 async def orbit_change(body: OrbitChange):
     return await _orbit("POST", "/api", body.model_dump())
+
+
+class OrbitUser(Strict):
+    name: str = Field(min_length=1, max_length=60)
+    endpoint: str = Field(min_length=5, max_length=4000000)
+
+
+class OrbitEndpoint(Strict):
+    endpoint: str = Field(min_length=5, max_length=4000000)
+
+
+class OrbitProvider(Strict):
+    name: str = Field(min_length=1, max_length=60)
+    data: str = Field(min_length=5, max_length=4000000)
+    mode: Literal["auto", "both", "home", "lte"] = "auto"
+    priority: int = Field(1, ge=1, le=999)
+    cap: float = Field(0, ge=0, le=1e7)
+
+
+class OrbitProviderEdit(Strict):
+    priority: int = Field(1, ge=1, le=999)
+    cap: float = Field(0, ge=0, le=1e7)
+
+
+class OrbitRules(Strict):
+    services: str = Field(default="", max_length=300)
+    domains: str = Field(default="", max_length=4000)
+    modern: str = Field(default="0", max_length=5)
+
+
+class OrbitUsage(Strict):
+    uid: int = Field(ge=1)
+    pid: int = Field(ge=1)
+    amount: float = Field(ge=0, le=1e6)
+
+
+@router.post("/orbit/users", dependencies=[Depends(writable)])
+async def orbit_user_add(body: OrbitUser):
+    return await _orbit("POST", "/api", {"action": "user", "name": body.name, "data": body.endpoint})
+
+
+@router.post("/orbit/users/{uid}/rotate", dependencies=[Depends(writable)])
+async def orbit_user_rotate(uid: int):
+    if uid < 1:
+        raise HTTPException(422, "invalid user")
+    return await _orbit("POST", "/api", {"action": "rotate", "uid": uid})
+
+
+@router.post("/orbit/users/{uid}/remove", dependencies=[Depends(writable)])
+async def orbit_user_remove(uid: int):
+    if uid < 1:
+        raise HTTPException(422, "invalid user")
+    return await _orbit("POST", "/api", {"action": "remove-user", "uid": uid})
+
+
+@router.post("/orbit/users/{uid}/endpoint", dependencies=[Depends(writable)])
+async def orbit_user_endpoint(uid: int, body: OrbitEndpoint):
+    state = await _orbit("GET", "/api")
+    user = next((u for u in state.get("users", []) if u.get("id") == uid), None)
+    if not user:
+        raise HTTPException(404, "orbit user not found")
+    return await _orbit("POST", "/api", {"action": "user", "uid": uid, "name": user["name"], "data": body.endpoint})
+
+
+@router.post("/orbit/providers", dependencies=[Depends(writable)])
+async def orbit_provider_add(body: OrbitProvider):
+    return await _orbit(
+        "POST", "/api",
+        {"action": "provider", "name": body.name, "data": body.data, "mode": body.mode,
+         "priority": body.priority, "cap": body.cap},
+    )
+
+
+@router.post("/orbit/providers/{pid}/edit", dependencies=[Depends(writable)])
+async def orbit_provider_edit(pid: int, body: OrbitProviderEdit):
+    return await _orbit("POST", "/api", {"action": "edit", "pid": pid, "priority": body.priority, "cap": body.cap})
+
+
+@router.post("/orbit/providers/{pid}/{op}", dependencies=[Depends(writable)])
+async def orbit_provider_op(pid: int, op: str):
+    action = {"refresh": "refresh", "reset": "reset", "remove": "remove-provider"}.get(op)
+    if not action or pid < 1:
+        raise HTTPException(422, "unsupported provider action")
+    return await _orbit("POST", "/api", {"action": action, "pid": pid})
+
+
+@router.post("/orbit/rules", dependencies=[Depends(writable)])
+async def orbit_rules(body: OrbitRules):
+    state = await _orbit("GET", "/api")
+    known = set((state.get("services") or {}).keys())
+    services = [s.strip() for s in body.services.split(",") if s.strip()]
+    if not services or not set(services) <= known:
+        raise HTTPException(422, "unknown service")
+    domains = [d.strip() for d in body.domains.splitlines() if d.strip()]
+    modern = body.modern in ("1", "true", "on", "yes")
+    return await _orbit("POST", "/api", {"action": "rules", "services": services, "domains": domains, "modern": modern})
+
+
+@router.post("/orbit/usage", dependencies=[Depends(writable)])
+async def orbit_usage(body: OrbitUsage):
+    return await _orbit("POST", "/api", {"action": "usage", "uid": body.uid, "pid": body.pid, "cap": body.amount})
