@@ -1,0 +1,24 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Orbit</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:0;font:13px/1.4 system-ui;color:#eee;background:#22232d;padding:10px}
+h2{font-size:15px;margin:14px 0 6px}section{background:#2b2c38;border-radius:10px;padding:10px;margin-bottom:10px}
+button,select,input,textarea{font:inherit;background:#313342;border:1px solid #47495c;color:inherit;border-radius:7px;padding:5px 8px}
+button{cursor:pointer;background:#51439c}button.sec{background:#313342}button:disabled{opacity:.5}
+table{width:100%;border-collapse:collapse}td,th{padding:3px 5px;text-align:left;vertical-align:middle;border-bottom:1px solid #3a3b4b}
+td button{padding:2px 6px;font-size:12px}.link{word-break:break-all;color:#b9b3f5;font-size:12px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:120px}
+textarea{width:100%;min-height:46px}small{color:#a9a5c9}.msg{color:#ffb86c}
+</style>
+<header class="row"><b>Orbit · подписки</b><span id="base"></span><button id="reload" class="sec">Обновить</button><span id="msg" class="msg"></span></header>
+<section><h2>Пользователи</h2><div id="users"></div>
+  <div class="row" style="margin-top:6px"><input id="uname" placeholder="Имя"><textarea id="ulink" class="grow" placeholder="vless://… доверенный выход"></textarea><button id="addUser">Выпустить</button></div></section>
+<section><h2>Провайдеры</h2><div id="providers"></div>
+  <div class="row" style="margin-top:6px"><input id="pname" placeholder="Имя"><input id="pprio" type="number" value="1" style="width:60px" title="Приоритет"><input id="pcap" type="number" value="0" style="width:80px" title="Лимит ГиБ">
+    <select id="pmode"><option value="auto">auto (WiFi/LTE)</option><option value="both">both</option><option value="home">home</option><option value="lte">lte</option></select>
+    <button id="addProvider">Добавить</button></div>
+  <textarea id="psource" placeholder="HTTPS-ссылка на подписку или VLESS-ссылки по одной на строку"></textarea></section>
+<section><h2>Маршруты</h2><div id="rules" class="row"></div>
+  <textarea id="domains" placeholder="Свои домены, по одному на строку"></textarea>
+  <div class="row"><label><input type="checkbox" id="modern"> современное ядро Xray (плоские настройки VLESS)</label><button id="saveRules">Сохранить</button></div></section>
+<section><h2>Расход LTE, ГиБ</h2><div id="usage"></div><div class="row"><small>Значения принимаются вручную от провайдера.</small></div></section>
+<script src="/client.js"></script></html>

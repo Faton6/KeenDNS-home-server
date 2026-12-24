@@ -79,6 +79,18 @@ services:
     tmpfs:
       - /tmp
 
+  orbit-ui:
+    image: homeapp/api:1
+    container_name: home-orbit-ui
+    restart: unless-stopped
+    network_mode: host
+    command: ["uvicorn", "app.orbit_ui:app", "--host", "192.168.1.100", "--port", "7577", "--no-access-log", "--no-proxy-headers"]
+    env_file:
+      - /etc/homeapp/orbitui.env
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
 networks:
   homeapp:
     name: homeapp
