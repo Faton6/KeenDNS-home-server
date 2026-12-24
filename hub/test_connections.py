@@ -18,9 +18,11 @@ class Connections(unittest.TestCase):
     def post(self,body,origin="https://studio.example",cookie="hub=test",path="/connections"):
         data=json.dumps(body).encode()
         response=[]
-        result=server.app({"PATH_INFO":path,"REQUEST_METHOD":"POST","HTTP_X_HOME":"1","HTTP_COOKIE":cookie,
-            "HTTP_ORIGIN":origin,"CONTENT_TYPE":"application/json","CONTENT_LENGTH":len(data),
-            "wsgi.input":io.BytesIO(data)},lambda status,headers:response.append(status[:3]))
+        env={"PATH_INFO":path,"REQUEST_METHOD":"POST","HTTP_X_HOME":"1","HTTP_COOKIE":cookie,
+            "CONTENT_TYPE":"application/json","CONTENT_LENGTH":len(data),
+            "wsgi.input":io.BytesIO(data)}
+        if origin is not None:env["HTTP_ORIGIN"]=origin
+        result=server.app(env,lambda status,headers:response.append(status[:3]))
         return response[0],b"".join(result)
 
     def test_auth(self):
@@ -38,6 +40,13 @@ class Connections(unittest.TestCase):
         self.assertEqual(os.getenv("DEEPSEEK_API_KEY"),"private")
         c.update({"DEEPSEEK_API_KEY":None})
         self.assertFalse(os.getenv("DEEPSEEK_API_KEY"))
+
+    def test_connections_without_origin(self):
+        # KeenDNS-прокси вырезает Origin: без него запрос с верным паролем проходит
+        # (невалидное значение -> 422, а не 403), с чужим Origin — по-прежнему 403.
+        req=dict(password="a"*20,values={"SCOPE":"bogus"})
+        self.assertEqual(self.post(req,origin=None)[0],"422")
+        self.assertEqual(self.post(req,origin="http://192.168.1.100:8787")[0],"403")
 
     def test_pairing(self):
         code=json.loads(self.post(dict(password="a"*20,action="pair"))[1])["code"]

@@ -145,7 +145,12 @@ def app(e,start):
                 if path=="/connections":
                     if not service_token(e) and sessions.get(sid,0)<time.time():return send("401 Unauthorized")
                     origin=connectors.origin()
-                    if not service_token(e) and (not origin.startswith("https://") or origin!=e.get("HTTP_ORIGIN")):return send("403 Forbidden")
+                    if not service_token(e):
+                        # Нужен HTTPS-origin из PUBLIC_URL. KeenDNS-прокси вырезает Origin
+                        # (и переписывает Host), поэтому без Origin запрос допускаем: его всё
+                        # равно защищают SameSite=Strict cookie, X-Home и JSON без CORS.
+                        request_origin=e.get("HTTP_ORIGIN")
+                        if not origin.startswith("https://") or (request_origin and request_origin!=origin):return send("403 Forbidden")
                 with guard:
                     failures[:]=[t for t in failures if t>time.time()-60]
                     if len(failures)>=10:return send("429 Too Many Requests")
