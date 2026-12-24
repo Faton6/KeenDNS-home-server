@@ -759,6 +759,11 @@ def fix_start(target):
                 updates["fix"] = current
                 save_updates()
         audit({"action": "fix/" + target, "job": job_id, "run_id": run_id, "result": final})
+        if final == "done" and not update_running(target):
+            try:
+                update_start(target)
+            except ValueError:
+                pass
 
     threading.Thread(target=watch, daemon=True).start()
     return 202, {"job_id": job_id, "run_id": run_id, "state": "running", "action": job["action"]}

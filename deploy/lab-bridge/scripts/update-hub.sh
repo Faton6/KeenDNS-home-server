@@ -1,10 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 echo "== git: home_service"
-cd /media/debian/service_disk/home_service
-git fetch origin main
-git reset --hard origin/main
-git --no-pager log --oneline -1
+REPO=/media/debian/service_disk/home_service
+cd "$REPO"
+GIT="git -c safe.directory=$REPO"
+$GIT fetch origin main
+$GIT reset --hard origin/main
+$GIT --no-pager log --oneline -1
 echo "== build studio"
 docker compose -f docker-compose.yml -f compose.studio.yml build studio
 echo "== up studio"
