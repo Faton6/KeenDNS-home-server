@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import threading
+import traceback
 import time
 import urllib.error
 import urllib.parse
@@ -69,7 +70,7 @@ WB_ENV = "/etc/weekbackup/.env"
 jobs = {}
 jobs_lock = threading.Lock()
 session_lock = threading.Lock()
-omni_session = {"cookie": None, "expires": 0.0}
+omni_session = {"cookie": None, "expires": 0.0, "blocked_until": 0.0}
 new_key = {"value": None, "expires": 0.0}
 new_key_lock = threading.Lock()
 local_ai = {"polling_until": 0.0, "until": 0.0, "started": 0.0}
@@ -240,11 +241,27 @@ def omni_login():
     req = urllib.request.Request(OMNI + "/api/auth/login", data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    response = opener.open(req, timeout=15)
+    try:
+        response = opener.open(req, timeout=15)
+    except urllib.error.HTTPError as error:
+        if error.code == 429:
+            try:
+                wait = int(float(error.headers.get("Retry-After") or 60))
+            except (TypeError, ValueError):
+                wait = 60
+            wait = max(1, wait)
+            omni_session["blocked_until"] = time.time() + wait
+            raise RuntimeError(f"вход в OmniRoute заблокирован после неудачных попыток, повтор через {wait} с") from None
+        if error.code == 401:
+            raise RuntimeError("OmniRoute отклонил пароль входа (проверьте INITIAL_PASSWORD)") from None
+        raise RuntimeError(f"OmniRoute login HTTP {error.code}") from None
+    except (urllib.error.URLError, OSError):
+        raise RuntimeError("OmniRoute недоступен") from None
     cookies = response.headers.get_all("Set-Cookie") or []
     header = "; ".join(c.split(";")[0] for c in cookies)
     if "auth_token=" not in header:
         raise RuntimeError("omniroute login failed")
+    omni_session["blocked_until"] = 0.0
     return header
 
 
@@ -254,8 +271,14 @@ def omni_call(method, path, payload=None, timeout=20):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         for attempt in (1, 2):
             if omni_session["cookie"] is None or omni_session["expires"] < time.time():
-                omni_session["cookie"] = omni_login()
-                omni_session["expires"] = time.time() + 600
+                if omni_session.get("blocked_until", 0.0) > time.time():
+                    wait = int(omni_session["blocked_until"] - time.time()) + 1
+                    return 429, {"error": f"вход в OmniRoute временно заблокирован, повтор через {wait} с", "retry_after": wait}
+                try:
+                    omni_session["cookie"] = omni_login()
+                except RuntimeError as error:
+                    return 503, {"error": str(error)}
+                omni_session["expires"] = time.time() + 1800
             headers = {"Cookie": omni_session["cookie"]}
             data = None
             if payload is not None:
@@ -281,6 +304,8 @@ def omni_status():
     result = {"unit": {**unit, "uptime": uptime_of(unit["pid"])}, "reachable": False}
     code, health = omni_call("GET", "/api/monitoring/health")
     if code != 200 or not isinstance(health, dict):
+        if isinstance(health, dict) and health.get("error"):
+            result["error"] = str(health["error"])[:160]
         return result
     result["reachable"] = True
     system = health.get("system") or {}
@@ -554,7 +579,7 @@ def weekbackup_logs(tail):
 
 HERMES_URL = os.getenv("HERMES_URL", "http://127.0.0.1:8642").rstrip("/")
 HERMES_FIX_KEY = os.getenv("HERMES_FIX_KEY", "")
-HERMES_FIX_PROFILE = os.getenv("HERMES_FIX_PROFILE", "prog")
+HERMES_FIX_PROFILE = os.getenv("HERMES_FIX_PROFILE", "platform")
 UPDATES_DIR = os.getenv("UPDATES_DIR", "/opt/lab-bridge/scripts")
 UPDATE_TARGETS = {
     "hub": "Контур · git + образ",
@@ -815,6 +840,26 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        try:
+            self._get()
+        except Exception:  # noqa: BLE001 - bridge всегда отвечает JSON
+            traceback.print_exc()
+            try:
+                self.reply(500, {"error": "internal error"})
+            except OSError:
+                pass
+
+    def do_POST(self):
+        try:
+            self._post()
+        except Exception:  # noqa: BLE001 - bridge всегда отвечает JSON
+            traceback.print_exc()
+            try:
+                self.reply(500, {"error": "internal error"})
+            except OSError:
+                pass
+
+    def _get(self):
         if not self.check():
             return
         url = urlparse(self.path)
@@ -858,7 +903,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, job)
         self.reply(404, {"error": "not found"})
 
-    def do_POST(self):
+    def _post(self):
         if not self.check():
             return
         url = urlparse(self.path)

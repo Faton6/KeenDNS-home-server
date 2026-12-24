@@ -20,7 +20,12 @@ TEMPLATE = """
     </Group>)}
     <Group gap={4} wrap="nowrap">
       <TextInput bind="uname" size="xs" style={{flex:1}} placeholder="Имя из VLESS Manager" />
-      <ActionButton requestId="addUser" size="xs" params={{name: inputs.uname ?? "", endpoint: ""}} errorMessage="Проверьте имя и доступность профиля">Выпустить</ActionButton>
+      <ActionButton requestId="addUser" size="xs" params={{name: inputs.uname ?? "", endpoint: ""}} errorMessage="Имя должно совпадать с каталогом VLESS Manager">Выпустить</ActionButton>
+    </Group>
+    <Group gap={4} wrap="wrap">
+      <Text size="xs" c="dimmed">Свободные профили:</Text>
+      {(data.state.trusted?.accounts ?? []).filter(a => !a.uid).map(a => <ActionButton key={a.ref} requestId="addUser" size="xs" variant="light" params={{name: a.name, endpoint: ""}} errorMessage="Профиль не выпущен">{a.name}</ActionButton>)}
+      {(data.state.trusted?.accounts ?? []).length && !(data.state.trusted?.accounts ?? []).some(a => !a.uid) ? <Text size="xs" c="dimmed">все заняты</Text> : null}
     </Group>
     <Text size="xs" c="dimmed">Провайдеры, маршруты и расход — на доске «Сеть · Orbit»</Text>
   </Stack>}

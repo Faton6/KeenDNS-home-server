@@ -11,7 +11,14 @@ TEMPLATE = """
       <RefreshButton size="xs" />
     </Group>
   </Group>
-  {!status.status?.ok ? <Text size="xs" c={status.status?.loading ? "dimmed" : "red"}>{status.status?.loading ? "Загрузка…" : "OmniRoute недоступен"}</Text> : <Stack gap={4}>
+  {!status.status?.ok ? <Text size="xs" c={status.status?.loading ? "dimmed" : "red"}>{status.status?.loading ? "Загрузка…" : "OmniRoute недоступен"}</Text> : !data.status.reachable ? <Stack gap={4}>
+    <Group gap={4} wrap="nowrap">
+      <Badge size="xs" color={data.status.unit?.active === "active" ? "teal" : "red"} variant="light">{data.status.unit?.active} · {data.status.unit?.sub}</Badge>
+      <Text size="xs" c="red" truncate style={{flex:1}}>{data.status.error ?? "OmniRoute не отвечает"}</Text>
+      <ActionButton requestId="omniRestart" size="xs" variant="subtle">↻</ActionButton>
+    </Group>
+    <Text size="xs" c="dimmed">Служба {data.status.unit?.uptime ?? "—"} · подробности в «Ошибки»</Text>
+  </Stack> : <Stack gap={4}>
     <Group gap={4} wrap="nowrap">
       <Badge size="xs" color={data.status.unit.active === "active" ? "teal" : "red"} variant="light">{data.status.unit.active} · {data.status.unit.sub}</Badge>
       <Text size="xs">v{data.status.version} · {data.status.health} · {data.status.unit.uptime}</Text>
