@@ -1,0 +1,5 @@
+hub.env
+data/
+__pycache__/
+*.sqlite*
+*.db

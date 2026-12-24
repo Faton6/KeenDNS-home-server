@@ -1,0 +1,1 @@
+{"name": "Контур · Домашняя студия", "short_name": "Контур", "start_url": "/", "display": "standalone", "background_color": "#f6f6f0", "theme_color": "#184e42", "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}], "shortcuts": [{"name": "viblearn", "url": "/#study", "description": "Курсы и повторение"}]}

@@ -1,16 +1,43 @@
+# Секреты и локальное окружение
 .env
 *.env
-__pycache__/
-*.pyc
-ctf-workspace/
+.env.*
+!.env-example
+!.env.example
+hub/hub.env
+*.secret
+
+# Данные сервисов (bind-монтирования)
+/immich/
+/nextcloud/
+/nginx/
+hub/data/
+studio-data/
 postgres-data/
+ctf-workspace/
 logs/
 projects/
+
+# Резервные копии и старые файлы
+_backup_*/
+*.bak
+*.bak2
+*.orig
+manager.py.bak
+
+# Python
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite3
+*.db
+
+# Прочее
 *.log
+*.deb
 .DS_Store
 .vscode/
 .idea/
 
-# ПЕРЕИМЕНУЙ ЭТОТ ФАЙЛ В .gitignore
-
+# Справочный клон исходников Homarr (не коммитится)
 /homarr/

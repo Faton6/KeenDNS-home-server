@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!web/
+!web/**
+!*.py
+!brief.md
+!first.json
+preview.py

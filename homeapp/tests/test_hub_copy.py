@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-HUB = Path(__file__).resolve().parents[3] / "KeenDNS-home-server" / "hub"
+HUB = Path(__file__).resolve().parents[2] / "hub"
 pytestmark = pytest.mark.skipif(not (HUB / "server.py").is_file(), reason="Studio checkout absent")
 
 
