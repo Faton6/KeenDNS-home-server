@@ -5,6 +5,8 @@
 подписок **Orbit**, хост-агент **lab-bridge**, адаптер **homeapp** и инструменты раскладки
 виджетов Homarr.
 
+Репозиторий: <https://github.com/Faton6/home-lab>.
+
 > Проект рассчитан на Linux-сервер с Docker Engine и Docker Compose v2 (проверено на Debian,
 > диск с данными может быть NTFS, смонтированный через ntfs-3g/fuseblk).
 
