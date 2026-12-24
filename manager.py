@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import psutil
@@ -26,6 +27,8 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 # Настройки Telegram
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+# Прокси для Telegram API (если сервер не ходит в api.telegram.org напрямую), socks5:// или http://
+TELEGRAM_PROXY = (os.getenv("TELEGRAM_PROXY") or "").strip()
 
 GPU_LOAD_THRESHOLD = int(os.getenv("GPU_LOAD_THRESHOLD", "50"))
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "10"))
@@ -46,14 +49,22 @@ _stream_handler = logging.StreamHandler(sys.stdout)
 _stream_handler.setFormatter(_formatter)
 logger.addHandler(_stream_handler)
 
+# Логи самого Telegram-клиента (запуск polling, ошибки) — тоже в journald
+logging.getLogger("telegram").setLevel(logging.INFO)
+_tg_handler = logging.StreamHandler(sys.stdout)
+_tg_handler.setFormatter(_formatter)
+logging.getLogger("telegram").addHandler(_tg_handler)
+
 
 def send_telegram(msg: str):
     """Отправляет сообщение владельцу в Telegram."""
     if TELEGRAM_TOKEN and TELEGRAM_CHAT_ID:
         try:
+            proxies = {"http": TELEGRAM_PROXY, "https": TELEGRAM_PROXY} if TELEGRAM_PROXY else None
             requests.post(
                 f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
                 data={"chat_id": TELEGRAM_CHAT_ID, "text": msg},
+                proxies=proxies,
                 timeout=15,
             )
         except Exception as e:
@@ -542,10 +553,20 @@ async def schedule_loop():
         await asyncio.sleep(CHECK_INTERVAL)
 
 
-def bot_thread():
-    """Функция для запуска Telegram-бота в отдельном потоке."""
-    asyncio.set_event_loop(asyncio.new_event_loop())
-    application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+def scheduler_thread():
+    """Планировщик в отдельном потоке (бот polling обязан жить в главном потоке)."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(schedule_loop())
+
+
+def build_application():
+    """Application с обработчиками команд (и прокси, если TELEGRAM_PROXY задан)."""
+    builder = ApplicationBuilder().token(TELEGRAM_TOKEN)
+    if TELEGRAM_PROXY:
+        # proxy() задаёт прокси только для Bot.request; get_updates_proxy() — для polling
+        builder = builder.proxy(TELEGRAM_PROXY).get_updates_proxy(TELEGRAM_PROXY)
+    application = builder.build()
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("backup", backup_command))
@@ -555,11 +576,11 @@ def bot_thread():
     application.add_handler(CommandHandler("health", health_command))
     application.add_handler(CommandHandler("update", update_command))
     application.add_handler(CommandHandler("metrics", metrics_command))
-    application.run_polling(drop_pending_updates=True)
+    return application
 
 
-async def main_async():
-    """Основная асинхронная функция: бот + планировщик."""
+def main():
+    """Точка входа: бот (главный поток) + планировщик (фоновый поток)."""
     if not TELEGRAM_TOKEN:
         logger.error("TELEGRAM_TOKEN не задан — выход.")
         raise SystemExit(1)
@@ -570,10 +591,9 @@ async def main_async():
     else:
         logger.info("Автозапуск контейнеров при старте выключен (MANAGER_STARTUP_UP=0).")
     schedule_tasks()
-    bot_task = asyncio.create_task(asyncio.to_thread(bot_thread))
-    scheduler_task = asyncio.create_task(schedule_loop())
-    await asyncio.gather(bot_task, scheduler_task)
+    threading.Thread(target=scheduler_thread, daemon=True, name="scheduler").start()
+    build_application().run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main_async())
+    main()
