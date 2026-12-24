@@ -1,4 +1,5 @@
 import asyncio
+import trusted
 import json
 import os
 import secrets
@@ -17,7 +18,7 @@ import uvicorn
 from fastapi import FastAPI, Request, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from routes import DEDICATED, SHARED, normalize_routes, route_targets, SERVICES, build, eligible, feed, hostname, vless
+from routes import DEDICATED, SERVICE_CIDRS, SHARED, normalize_routes, route_targets, SERVICES, build, eligible, feed, hostname, vless
 
 ROOT=Path(__file__).parent
 DB=Path(os.environ.get("ORBIT_DB", ROOT/"orbit.db"))
@@ -38,6 +39,7 @@ def db():
 
 def init():
     with db() as c:
+        c.executescript(trusted.SCHEMA)
         c.executescript("""
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
             token TEXT UNIQUE, endpoint TEXT);
@@ -97,20 +99,32 @@ async def sync():
             await asyncio.to_thread(update,pid)
         await asyncio.sleep(300)
 
+async def sync_trusted():
+    while trusted.URL:
+        await asyncio.to_thread(trusted.refresh, db)
+        await asyncio.sleep(trusted.POLL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app):
     init()
-    task=asyncio.create_task(sync())
+    tasks = [asyncio.create_task(sync()), asyncio.create_task(sync_trusted())]
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def local(request:Request, call_next):
     if not request.url.path.startswith("/sub/"):
+        # Host alone can be supplied by LAN clients. Only allow the local UI and home-api.
+        if trusted.URL and (not request.client or request.client.host not in
+                            {"127.0.0.1", "::1", "172.30.0.1", "172.30.0.2", "testclient"}):
+            return Response(status_code=403)
         if request.url.hostname not in ("localhost","127.0.0.1","testserver","172.30.0.1"):
             return Response(status_code=403)
         if request.method!="GET" and request.headers.get("X-Orbit")!="1":
@@ -139,14 +153,29 @@ def dashboard():
     with db() as c:
         users,providers,usage,cfg=snapshot(c)
         networks = service_networks(c)
+        catalog, accounts = trusted.read(c)
+        links = dict(c.execute("SELECT uid, ref FROM trusted_links"))
+    assigned = {ref: uid for uid, ref in links.items()}
+    catalog["accounts"] = [{"ref": ref, "name": item["name"], "uid": assigned.get(ref)}
+                           for ref, item in accounts.items()]
+    def user_info(u):
+        ref = links.get(u["id"])
+        account = accounts.get(ref)
+        if not ref:
+            host = trusted.address(json.loads(u["endpoint"]))
+        elif account:
+            host = trusted.address(account["home"])
+        else:
+            host = "Профиль недоступен"
+        return dict(id=u["id"], name=u["name"], link=BASE+"/sub/"+u["token"], host=host,
+                    trusted_ref=ref, trusted_name=account["name"] if account else None,
+                    usage={p["id"]: usage.get((u["id"],p["id"]),0) for p in providers})
     sites, ips = route_targets(json.loads(cfg["services"]), json.loads(cfg["domains"]), networks)
-    return dict(networks=networks, shared=SHARED, dedicated=DEDICATED,
+    return dict(networks=networks, shared=SHARED, dedicated=DEDICATED, cidrs=SERVICE_CIDRS,
                 targets={"sites":sites, "ips":ips}, base=BASE, services=SERVICES,
                 enabled=json.loads(cfg["services"]),domains=json.loads(cfg["domains"]),
                 modern=bool(cfg["modern"]),
-                users=[dict(id=u["id"],name=u["name"],link=BASE+"/sub/"+u["token"],
-                            host=json.loads(u["endpoint"])["settings"]["vnext"][0]["address"],
-                            usage={p["id"]:usage.get((u["id"],p["id"]),0) for p in providers}) for u in users],
+                trusted=catalog, users=[user_info(u) for u in users],
                 providers=[dict(id=p["id"],name=p["name"],priority=p["priority"],cap=p["limit_gb"],
                                 auto=bool(p["source"]),failed=p["failed"],checked=p["checked"],skipped=p["skipped"],
                                 counts={k:len(v) for k,v in json.loads(p["nodes"]).items()}) for p in providers])
@@ -161,7 +190,8 @@ def qr(uid:int):
     return Response(code.to_string(),media_type="image/svg+xml")
 
 class Change(BaseModel):
-    action:Literal["user","provider","rules","usage","refresh","remove-user","remove-provider","reset","edit","rotate"]
+    action:Literal["refresh-trusted","user","provider","rules","usage","refresh","remove-user","remove-provider","reset","edit","rotate"]
+    trusted_ref:str=Field("",max_length=32)
     uid:int=0
     pid:int=0
     name:str=Field("",max_length=60)
@@ -178,12 +208,16 @@ class Change(BaseModel):
 @app.post("/api")
 def change(x:Change):
     action=x.action
+    if action=="refresh-trusted":
+        if not trusted.refresh(db):
+            raise HTTPException(503,"Не удалось обновить каталог VPN. Проверьте источник или повторите позже.")
+        return {"ok":True}
     if action=="refresh":
         if not update(x.pid):
             raise HTTPException(400,"Источник недоступен. Сохранена предыдущая версия.")
         return {"ok":True}
     try:
-        if action in ("user","provider") and not x.name.strip():
+        if action=="provider" and not x.name.strip():
             raise ValueError()
         if action=="provider":
             source=x.data.strip() if x.data.strip().startswith("https://") else ""
@@ -197,12 +231,7 @@ def change(x:Change):
                 if not c.execute("SELECT 1 FROM providers WHERE id=?", (x.pid,)).fetchone():
                     raise HTTPException(404, "Провайдер не найден")
             if action=="user":
-                endpoint=json.dumps(vless(x.data))
-                if x.uid:
-                    c.execute("UPDATE users SET endpoint=?,name=? WHERE id=?",(endpoint,x.name.strip(),x.uid))
-                else:
-                    c.execute("INSERT INTO users(name,token,endpoint) VALUES(?,?,?)",
-                              (x.name.strip(),secrets.token_urlsafe(32),endpoint))
+                trusted.link_user(c,x.uid,x.name.strip(),x.trusted_ref,x.data)
             elif action=="provider":
                 c.execute("""INSERT INTO providers(name,priority,limit_gb,source,mode,nodes,checked,skipped)
                              VALUES(?,?,?,?,?,?,?,?)""",
@@ -247,13 +276,20 @@ def profiles(token:str):
     with db() as c:
         users,providers,usage,cfg=snapshot(c)
         networks = service_networks(c)
-    user=next((u for u in users if u["token"]==token),None)
-    if not user:
-        raise HTTPException(404)
+        user=next((u for u in users if u["token"]==token),None)
+        if not user:
+            raise HTTPException(404)
+        link = c.execute("SELECT ref FROM trusted_links WHERE uid=?", (user["id"],)).fetchone()
+        if link:
+            exits = trusted.require_account(c, link[0])
+        else:
+            exits = dict.fromkeys(("home","lte"), json.loads(user["endpoint"]))
     result=[]
     for mode in ("home","lte"):
         pools=eligible(providers,usage,len(users),user["id"],mode)
-        conf=build(json.loads(user["endpoint"]),pools,json.loads(cfg["services"]),json.loads(cfg["domains"]),mode=="lte",networks=networks)
+        conf = build(exits[mode], pools, json.loads(cfg["services"]), json.loads(cfg["domains"]),
+                     mobile=mode=="lte", networks=networks,
+                     ws_exit=exits["home"] if link and mode=="lte" else None)
         if cfg["modern"]:
             for o in conf["outbounds"]:
                 if o["protocol"]=="vless":

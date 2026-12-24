@@ -18,7 +18,7 @@ REQUESTS = {
     "userAdd": act("/lab/orbit/users", "name endpoint", "Выпустить подписку для нового пользователя?"),
     "userRotate": act("/lab/orbit/users/{param:uid}/rotate", "", "Выпустить новый токен? Старая ссылка перестанет обновляться."),
     "userRemove": act("/lab/orbit/users/{param:uid}/remove", "", "Удалить пользователя и его расход?"),
-    "userEndpoint": act("/lab/orbit/users/{param:uid}/endpoint", "endpoint", "Заменить доверенный выход для выбранного пользователя?"),
+    "userEndpoint": act("/lab/orbit/users/{param:uid}/endpoint", "trusted_ref", "Заменить доверенный выход для выбранного пользователя?"),
     "providerAdd": act("/lab/orbit/providers", "name data mode priority cap", "Добавить провайдера? Источник загрузится сразу."),
     "providerEdit": act("/lab/orbit/providers/{param:pid}/edit", "priority cap", "Изменить приоритет и лимит провайдера?"),
     "providerRefresh": act("/lab/orbit/providers/{param:pid}/refresh", "", "Обновить узлы провайдера из источника?"),
@@ -82,13 +82,12 @@ TEMPLATE = """
         <ActionButton requestId="userRemove" size="xs" variant="subtle" params={{uid: u.id}}>✕</ActionButton>
       </Group>)}
       <Group gap={4} wrap="nowrap">
-        <TextInput bind="uname" size="xs" w={110} placeholder="Имя" />
-        <Textarea bind="endpoint" size="xs" style={{flex:1}} placeholder="vless://… доверенный выход" autosize minRows={1} maxRows={2} />
-        <ActionButton requestId="userAdd" size="xs" params={{name: inputs.uname ?? "", endpoint: inputs.endpoint ?? ""}}>Выпустить</ActionButton>
+        <TextInput bind="uname" size="xs" style={{flex:1}} placeholder="Имя из VLESS Manager" />
+        <ActionButton requestId="userAdd" size="xs" params={{name: inputs.uname ?? "", endpoint: ""}} errorMessage="Проверьте имя и доступность профиля">Выпустить</ActionButton>
       </Group>
       <Group gap={4} wrap="nowrap">
-        <TextInput bind="newLink" size="xs" style={{flex:1}} placeholder="Новый VLESS-выход для выбранного пользователя" />
-        {(data.state.users ?? []).map(u => <ActionButton key={u.id} requestId="userEndpoint" size="xs" variant="subtle" params={{uid: u.id, endpoint: inputs.newLink ?? ""}}>{u.name}</ActionButton>)}
+        <Select bind="newRef" size="xs" style={{flex:1}} placeholder="Доступный профиль VPN" data={(data.state.trusted?.accounts ?? []).filter(a => !a.uid).map(a => ({value: a.ref, label: a.name}))} />
+        {(data.state.users ?? []).map(u => <ActionButton key={u.id} requestId="userEndpoint" size="xs" variant="subtle" params={{uid: u.id, trusted_ref: inputs.newRef ?? ""}}>{u.name}</ActionButton>)}
       </Group>
     </Stack>}
   </Stack></ScrollArea>}

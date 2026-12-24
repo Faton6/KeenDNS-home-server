@@ -16,7 +16,16 @@ SERVICES = {
 }
 
 SHARED = {"youtube": "google", "instagram": "facebook", "whatsapp": "facebook", "facebook": "facebook"}
-DEDICATED = {"telegram": "telegram", "twitter": "twitter", "netflix": "netflix"}
+DEDICATED = {"twitter": "twitter", "netflix": "netflix"}
+# https://core.telegram.org/resources/cidr.txt — some clients have no geoip:telegram.
+SERVICE_CIDRS = {
+    "telegram": [
+        "91.108.56.0/22", "91.108.4.0/22", "91.108.8.0/22", "91.108.16.0/22",
+        "91.108.12.0/22", "149.154.160.0/20", "91.105.192.0/23", "91.108.20.0/22",
+        "185.76.151.0/24", "2001:b28:f23d::/48", "2001:b28:f23f::/48",
+        "2001:67c:4e8::/48", "2001:b28:f23c::/48", "2a0a:f280::/32",
+    ]
+}
 
 
 def normalize_routes(values, *, networks_only=False, service=None):
@@ -64,6 +73,7 @@ def route_targets(services, domains, networks):
     sites = ["geosite:" + name for name in services]
     ips = ["geoip:" + DEDICATED[name] for name in services if name in DEDICATED]
     for name in services:
+        ips.extend(SERVICE_CIDRS.get(name, []))
         ips.extend(networks.get(name, []))
     for value in domains:
         try:
@@ -163,7 +173,7 @@ def eligible(providers, usage, count, user, mode):
         if pool:
             yield p["id"],pool
 
-def build(exit_node, pools, services, domains, mobile, networks=None):
+def build(exit_node, pools, services, domains, mobile, networks=None, ws_exit=None):
     direct={"tag":"direct","protocol":"freedom"}
     out=[direct]
     rules=[]
@@ -175,7 +185,9 @@ def build(exit_node, pools, services, domains, mobile, networks=None):
         prefix=f"via-{pid}-"
         tags.append(prefix)
         for i,node in enumerate(nodes):
-            route=deepcopy(exit_node)
+            # LTE WebSocket relays have a separate tested end-to-end TLS path.
+            through_ws = node and node["streamSettings"]["network"] == "ws"
+            route = deepcopy(ws_exit if through_ws and ws_exit else exit_node)
             route["tag"]=prefix+str(i)
             if node:
                 relay="entry-"+route["tag"]

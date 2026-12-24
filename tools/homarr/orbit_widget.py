@@ -19,9 +19,8 @@ TEMPLATE = """
       <ActionButton requestId="removeUser" size="xs" variant="subtle" params={{uid: u.id}} errorMessage="Пользователь не удалён">✕</ActionButton>
     </Group>)}
     <Group gap={4} wrap="nowrap">
-      <TextInput bind="uname" size="xs" w={100} placeholder="Имя" />
-      <Textarea bind="endpoint" size="xs" style={{flex:1}} placeholder="vless://… доверенный выход" autosize minRows={1} maxRows={2} />
-      <ActionButton requestId="addUser" size="xs" params={{name: inputs.uname ?? "", endpoint: inputs.endpoint ?? ""}} errorMessage="Проверьте имя и VLESS">Выпустить</ActionButton>
+      <TextInput bind="uname" size="xs" style={{flex:1}} placeholder="Имя из VLESS Manager" />
+      <ActionButton requestId="addUser" size="xs" params={{name: inputs.uname ?? "", endpoint: ""}} errorMessage="Проверьте имя и доступность профиля">Выпустить</ActionButton>
     </Group>
     <Text size="xs" c="dimmed">Провайдеры, маршруты и расход — на доске «Сеть · Orbit»</Text>
   </Stack>}

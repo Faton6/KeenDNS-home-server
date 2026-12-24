@@ -112,13 +112,15 @@ el('tabs').onclick = e => {
 function routes() {
   const cards = Object.entries(state.services).map(([key,name], index) => {
     const group = state.shared?.[key]
+    const included = state.cidrs?.[key] || []
     const ips = state.networks?.[key] || []
     const custom = ips.filter(s => !s.startsWith('geoip:'))
     const extra = index >= 5 && !state.enabled.includes(key) && !ips.length
     return `<article data-key="${key}" ${extra?'data-extra hidden':''}>
       <label class="switch"><b>${esc(name)}</b><input type="checkbox" class="service" ${state.enabled.includes(key)?'checked':''}></label>
       <small>geosite:${key}${state.dedicated?.[key] ? ' + geoip:'+state.dedicated[key] : ''}</small>
-      <details ${custom.length || ips.length ? 'open':''}><summary>Подсети · ${custom.length}${group?' + '+group:''}</summary>
+      <details ${custom.length || ips.length ? 'open':''}><summary>Подсети · ${included.length + custom.length}${group?' + '+group:''}</summary>
+      ${included.length ? '<small>Встроенные сети: '+esc(included.join(', '))+'</small>' : ''}
       ${group ? `<label class="switch">Все сети ${group==='facebook'?'Meta':'Google'}<input type="checkbox" class="shared" ${ips.includes('geoip:'+group)?'checked':''}></label>
       <small>Затрагивает и другие сервисы этой компании.</small>` : ''}
       <label>Свои IP и CIDR<textarea placeholder="192.0.2.0/24&#10;2001:db8::/32">${esc(custom.join('\n'))}</textarea></label>
@@ -164,6 +166,7 @@ function preview() {
   const d = draft()
   const items = d.services.map(k=>'geosite:'+k)
   for (const key of d.services) {
+    items.push(...(state.cidrs?.[key] || []))
     if (state.dedicated?.[key]) items.push('geoip:'+state.dedicated[key])
   }
   items.push(...d.services.flatMap(k=>d.networks[k]), ...d.domains)
@@ -175,12 +178,46 @@ function button(act,title,id='',style='') {
   return `<button type="button" class="${style}" data-act="${act}" data-id="${id}">${title}</button>`
 }
 function people() {
+  const catalog = state.trusted
+  const linked = catalog?.accounts.filter(a => a.uid).length || 0
+  const title = catalog?.available ? `Доступно ${catalog.accounts.length - linked} из ${catalog.accounts.length}` : 'Каталог недоступен'
+  const stamp = catalog?.issued ? new Date(catalog.issued * 1000).toLocaleString('ru') : 'ожидаем данные'
+  const status = catalog?.configured ? `<article class="row">
+    <div class="grow"><h2>VLESS Manager · ${title}</h2>
+      <small>Домашний — TLS · Мобильный — REALITY Vision, через WebSocket — TLS</small>
+      <p class="${catalog.failed?'error':''}">${catalog.failed?'Сбой обновления. Последний каталог':'Каталог'} · ${stamp}</p></div>
+      ${button('refresh-trusted','Обновить каталог')}</article>` : ''
   return `<div class="row"><h1>Пользователи · ${state.users.length}</h1>${button('user','Добавить пользователя','','primary push')}</div>`+
-    (state.users.map(u=>`<article class="row"><div class="grow"><h2>${esc(u.name)}</h2><small>${esc(u.host)}</small></div>
+    status + (state.users.map(u=>`<article class="row"><div class="grow"><h2>${esc(u.name)}</h2>
+      <small>${esc(u.trusted_ref ? (u.trusted_name || 'Нет данных') : 'Ручной выход')} · ${esc(u.host)}</small></div>
       <div class="actions">${button('share','Ссылка и QR',u.id,'primary')}${button('user','Изменить выход',u.id)}
       ${button('rotate','Новый токен',u.id)}${button('remove-user','Удалить',u.id,'danger')}</div></article>`).join('') ||
-      '<p>Добавьте персональный VLESS-выход, чтобы выпустить подписку.</p>')
+      `<p>${catalog?.configured?'Выберите имя в каталоге для выпуска подписки.':'Добавьте персональный VLESS-выход для выпуска подписки.'}</p>`)
 }
+
+function userForm(user) {
+  const catalog = state.trusted
+  const uid = user?.id || 0
+  const submit = data => change({action:'user', uid, ...data})
+  if (!catalog?.configured) {
+    return dialog(user?'Изменить выход':'Новый пользователь', `
+      <label>Имя<input name="name" required maxlength="60" value="${esc(user?.name)}"></label>
+      <label>Доверенный выход<textarea name="data" placeholder="vless://…" required></textarea></label>`, submit)
+  }
+  const available = catalog.accounts.filter(a => !a.uid || a.uid===uid)
+  if (!available.length) {
+    return dialog('VLESS Manager',catalog.available?'<p>Все доступные профили уже привязаны к подпискам.</p>':
+      '<p>Обновите каталог VPN и повторите попытку.</p>')
+  }
+  const options = available.map(a=>`<option value="${esc(a.ref)}" ${a.uid===uid?'selected':''}>${esc(a.name)}</option>`)
+  dialog(user?'Изменить выход':'Новая подписка', `
+    <label>Пользователь VLESS Manager<select required name="trusted_ref">
+      <option value="">Выберите профиль</option>${options.join('')}</select></label>
+    <label>Имя в Orbit<input name="name" maxlength="60" value="${esc(user?.name)}" placeholder="Как в VLESS Manager"></label>
+    <small>Orbit получит оба выхода автоматически. ${user?'Ссылка подписки сохранится.':'После выпуска будут доступны ссылка и QR.'}</small>`,
+    submit, user?'Сохранить':'Выпустить')
+}
+
 function providers() {
   return `<div class="row"><h1>Провайдеры · ${state.providers.length}</h1>${button('provider','Новый источник','','primary push')}</div>
     <p>На LTE сначала используются безлимитные провайдеры. Приоритет 1 — самый высокий.</p>`+
@@ -278,10 +315,8 @@ view.onclick = e => {
     }
     return
   }
-  const name = `<label>Имя<input name="name" required maxlength="60" value="${esc(user?.name)}"></label>`
-  if (action==='user') return dialog(user?'Изменить выход':'Новый пользователь',
-    name+'<label>Доверенный выход<textarea name="data" placeholder="vless://…" required></textarea></label>',
-    data=>change({action,uid:id,...data}))
+  if (action==='user') return userForm(user)
+  if (action==='refresh-trusted') return run(()=>change({action}))
   if (action==='provider' || action==='edit') {
     const source = `<label>Название<input name="name" required maxlength="60"></label>
       <label>Источник<textarea name="data" placeholder="HTTPS-подписка или список VLESS" required></textarea></label>

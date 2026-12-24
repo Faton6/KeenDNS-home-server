@@ -1,6 +1,6 @@
 """Run from orbit/ with python -m unittest test_routes."""
 import unittest
-from routes import build, normalize_routes, route_targets
+from routes import SERVICE_CIDRS, build, normalize_routes, route_targets
 
 
 class RoutingTests(unittest.TestCase):
@@ -16,7 +16,9 @@ class RoutingTests(unittest.TestCase):
                         ["example.org", "8.8.8.8"], True, groups)
         site, network, default = profile["routing"]["rules"]
         self.assertEqual(site["domain"], ["geosite:youtube", "geosite:telegram", "domain:example.org"])
-        self.assertEqual(network["ip"], ["geoip:telegram", "geoip:google", "2001:db8::/32", "8.8.8.8"])
+        self.assertCountEqual(network["ip"], [*SERVICE_CIDRS["telegram"], "geoip:google", "2001:db8::/32", "8.8.8.8"])
+        self.assertIn("149.154.160.0/20", network["ip"])
+        self.assertIn("2001:b28:f23d::/48", network["ip"])
         self.assertEqual(default["outboundTag"], "direct")
         self.assertEqual(route_targets([], [], groups), ([], []))
 

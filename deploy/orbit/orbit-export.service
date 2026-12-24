@@ -1,0 +1,14 @@
+[Unit]
+Description=Publish encrypted Orbit exit catalogue
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/orbit-export.py
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/srv/dist
+UMask=0077

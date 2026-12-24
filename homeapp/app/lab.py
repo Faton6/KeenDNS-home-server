@@ -149,7 +149,8 @@ async def local_ai_wol():
 
 
 class OrbitChange(Strict):
-    action: Literal["user", "provider", "rules", "usage", "refresh", "remove-user", "remove-provider", "reset", "edit", "rotate"]
+    action: Literal["refresh-trusted", "user", "provider", "rules", "usage", "refresh", "remove-user", "remove-provider", "reset", "edit", "rotate"]
+    trusted_ref: str = Field("", max_length=32)
     uid: int = Field(0, ge=0)
     pid: int = Field(0, ge=0)
     name: str = Field("", max_length=60)
@@ -177,8 +178,8 @@ async def _orbit(method, path, body=None):
             response = await client.request(method, _orbit_url() + path, headers={"X-Orbit": "1"}, json=body)
     except httpx.HTTPError:
         raise HTTPException(502, "orbit is unreachable") from None
-    if response.status_code == 400:
-        raise HTTPException(400, "orbit rejected the change")
+    if response.status_code in (400, 409, 503):
+        raise HTTPException(response.status_code, "orbit rejected the change")
     if response.status_code == 404:
         raise HTTPException(404, "orbit: not found")
     if response.status_code >= 400:
@@ -201,11 +202,13 @@ async def orbit_change(body: OrbitChange):
 
 class OrbitUser(Strict):
     name: str = Field(min_length=1, max_length=60)
-    endpoint: str = Field(min_length=5, max_length=4000000)
+    endpoint: str = Field("", max_length=4000000)
+    trusted_ref: str = Field("", max_length=32)
 
 
 class OrbitEndpoint(Strict):
-    endpoint: str = Field(min_length=5, max_length=4000000)
+    endpoint: str = Field("", max_length=4000000)
+    trusted_ref: str = Field("", max_length=32)
 
 
 class OrbitProvider(Strict):
@@ -235,7 +238,7 @@ class OrbitUsage(Strict):
 
 @router.post("/orbit/users", dependencies=[Depends(writable)])
 async def orbit_user_add(body: OrbitUser):
-    return await _orbit("POST", "/api", {"action": "user", "name": body.name, "data": body.endpoint})
+    return await _orbit("POST", "/api", {"action": "user", "name": body.name, "data": body.endpoint, "trusted_ref": body.trusted_ref})
 
 
 @router.post("/orbit/users/{uid}/rotate", dependencies=[Depends(writable)])
@@ -258,7 +261,7 @@ async def orbit_user_endpoint(uid: int, body: OrbitEndpoint):
     user = next((u for u in state.get("users", []) if u.get("id") == uid), None)
     if not user:
         raise HTTPException(404, "orbit user not found")
-    return await _orbit("POST", "/api", {"action": "user", "uid": uid, "name": user["name"], "data": body.endpoint})
+    return await _orbit("POST", "/api", {"action": "user", "uid": uid, "name": user["name"], "data": body.endpoint, "trusted_ref": body.trusted_ref})
 
 
 @router.post("/orbit/providers", dependencies=[Depends(writable)])

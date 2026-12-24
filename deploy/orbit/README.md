@@ -1,11 +1,25 @@
-# Orbit на Debian (P4)
+# Orbit на Debian и VLESS Manager
 
-- Исходники: `AI-Home-Lab/orbit/` (app.py с единственной правкой — разрешён Host 172.30.0.1 для внутреннего адаптера; index.html, routes.py, requirements.txt; Orbit.cmd удалён).
-- Установка: `/opt/orbit` (root), venv `/opt/orbit/venv`, БД `/var/lib/orbit/orbit.db` (копия orbit.db с Windows; пользователей 0, провайдеров 0, usage 0, config: telegram/instagram/youtube, modern=0).
-- Системный пользователь `orbit` (nologin). Юнит `orbit.service`: uvicorn app:app --host 172.30.0.1 --port 8765, ORBIT_DB=/var/lib/orbit/orbit.db, ORBIT_PUBLIC=https://sub.kesha6.netcraze.pro (кандидат, подтверждает владелец), ProtectSystem=strict, ReadWritePaths=/var/lib/orbit.
-- `orbit-fw.service`: iptables — 8765 только с lo и из 172.30.0.0/24 (адаптер home-api 172.30.0.2).
-- Синхронизация источников: встроенная задача app.py (sync(), период 12 ч, проверка раз в 5 мин) работает, пока служба запущена.
-- home-api: ORBIT_URL=http://172.30.0.1:8765; GET /lab/orbit/state → GET /api; POST /lab/orbit/change (Strict-модель, writable) → POST /api с X-Orbit: 1.
-- Homarr: Custom Widget v2 «Сеть · Подписки» — состояние (enabled/domains/modern), список пользователей (ссылка, ↻ rotate, ✕ remove), форма выпуска (имя + vless), список провайдеров (узлы home/lte, ошибка, ↻ refresh). Base (0,12,6,4), Mobile (0,32,3,4); capabilities [state, addUser, rotate, removeUser, refresh].
-- Проверено через адаптер из home-api: create user → rotate (токен изменился) → create provider (nodes home 1/lte 1) → remove provider/user; неверный VLESS → 400; состояние после теста пустое (0/0). Публичный HTML-панель: `/` не проксируется адаптером; прямой доступ с LAN отсечён iptables (кроме lo и mgmt-подсети).
-- Открыто: формы «Маршруты» (services/domains/modern) и «Расход» (usage/limit) в виджете, QR, включение поддомена sub.* и прокси только GET /sub/<token> (владелец KeenDNS), полноценный отзыв ключей на сервере Xray (вне Orbit).
+Домашний Orbit выдаёт персональные подписки. Данные VLESS Manager обновляются независимо от провайдеров входа. На VPN-сервере экспортируются только пары TLS и REALITY активного узла, для которых оба UUID активны в clients.db. Идентификатор записи зависит от узла, ID и времени создания. Замена ключей на существующей записи сохраняет привязку. Удалённая и созданная заново запись требует новой привязки.
+
+## Экспорт на VPN-сервере
+
+- Установите системный Python с cryptography и скопируйте export_catalog.py в /usr/local/lib/orbit-export.py с правами 0644 root. Файлы orbit-export.service и orbit-export.timer устанавливаются в /etc/systemd/system.
+- Создайте /etc/orbit-export с режимом 0700 root. В файле key хранится ключ Fernet, сгенерированный Fernet.generate_key(). В filename хранится случайное имя с расширением .bin без пути. Оба файла должны иметь режим 0600. Не помещайте ключ в репозиторий или каталог портала.
+- Скрипт читает /etc/vless-manager/panel/panel.db и /etc/vless-manager/clients.db в режиме SQLite read-only. Готовый зашифрованный файл атомарно заменяется в /srv/dist. Существующий портал работает от root и читает файл 0600. Сам экспортёр не имеет доступа к сети.
+- Выполните systemctl daemon-reload, затем systemctl start orbit-export.service и systemctl enable --now orbit-export.timer. Проверьте результат через systemctl status orbit-export.timer.
+
+## Домашний сервер
+
+Контейнер orbit-ui использует сеть хоста. В /etc/homeapp/orbitui.env укажите ORBIT_URL=http://127.0.0.1:8765 и ORBIT_OWNER с ID владельца Homarr. Контейнер home-api обращается к ORBIT_URL=http://172.30.0.1:8765 из сети управления Docker.
+
+- Приложение размещено в /opt/orbit. Установите requirements.txt в venv, включая cryptography. Служба orbit.service работает как orbit и хранит SQLite в /var/lib/orbit/orbit.db. При запуске добавляет таблицы trusted_snapshot и trusted_links, без перезаписи прежних пользователей.
+- По защищённому административному каналу скопируйте только ключ Fernet в /etc/orbit/catalog.key (root:orbit, 0640). В /etc/orbit/catalog.env (root, 0600) задайте ORBIT_CATALOG_URL с HTTPS-адресом зашифрованного файла под /own/. Установите catalog.conf в /etc/systemd/system/orbit.service.d/ и перезапустите Orbit после daemon-reload. Ключ SSH сервера службе не требуется.
+- Экспорт и получение выполняются каждые пять минут. Задержка до обновления Orbit может составлять около десяти минут, затем клиент должен обновить подписку. Проверяются подлинность и время снимка. Сбой сохраняет предыдущий зашифрованный снимок до истечения 30 минут с момента его создания. После истечения выдача управляемых профилей приостанавливается. Удалённая запись после обновления даёт HTTP 404. Ранее скачанные ключи отзываются через VLESS Manager.
+- Для интерфейса обновите homeapp/app/orbit.html, orbit.js, orbit_ui.py и lab.py в образе homeapp/api:1 и пересоздайте только api и orbit-ui. В Homarr откройте доску orbit → Пользователи. Имя можно выбирать из списка. Одна запись каталога привязывается к одной подписке. В домашнем профиле используется VLESS TLS. Мобильный профиль использует REALITY Vision напрямую и через TCP, а через входы WebSocket соединяется с доверенным сервером по TLS. Сервер не создаёт пользователей в VLESS Manager.
+- При активном каталоге административный API принимает запросы с loopback, 172.30.0.1 и 172.30.0.2. Установленный ORBIT_PUBLIC указывает на LAN. Публиковать через HTTPS можно только GET /sub/<токен>. Ссылка открывает доступ к материалам конкретной подписки.
+- В автономной установке без ORBIT_CATALOG_URL сохраняется ручное добавление VLESS. Для переноса сохраните ключ, конфигурацию и резервную копию БД отдельно от исходного кода.
+
+## Проверка
+
+В каталоге orbit выполните python -m unittest discover. При проверке рабочего состояния ограничивайте вывод количеством профилей и статусом синхронизации, исключая токены, имена и содержимое подписок.

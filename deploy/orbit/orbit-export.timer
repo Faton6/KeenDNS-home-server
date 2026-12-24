@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Orbit exit catalogue
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5min
+AccuracySec=15s
+Unit=orbit-export.service
+
+[Install]
+WantedBy=timers.target

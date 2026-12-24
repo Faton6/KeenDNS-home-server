@@ -69,12 +69,12 @@ async def _orbit(method, path, body=None):
             r = await client.request(method, ORBIT + path, headers=headers, content=body)
     except httpx.HTTPError:
         raise HTTPException(502, "orbit unreachable") from None
-    if r.status_code == 400:
+    if r.status_code in (400, 409, 503):
         try:
             detail = r.json().get("detail")
         except (ValueError, AttributeError):
             detail = None
-        raise HTTPException(400, detail if isinstance(detail, str) else "Проверьте параметры")
+        raise HTTPException(r.status_code, detail if isinstance(detail, str) else "Проверьте параметры")
     if r.status_code == 422:
         raise HTTPException(422, "Проверьте формат полей, приоритет и лимит")
     if r.status_code == 404:
