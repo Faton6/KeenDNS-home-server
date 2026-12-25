@@ -1,0 +1,15 @@
+.git
+homarr
+temp
+docs
+tools
+hermes
+deploy
+parity
+*.db
+*.sqlite
+*.log
+__pycache__
+.pytest_cache
+manager.py
+node_modules
