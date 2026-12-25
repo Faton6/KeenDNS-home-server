@@ -1,6 +1,7 @@
 # AI Home Lab: переписывание сервисов на Go — дизайн
 
-Дата: 2026-12-25. Статус: проект (полный дизайн, ждёт утверждения).
+Дата: 2026-12-25. Статус: утверждён владельцем 25.12.2026 (home-catalog включён пятым сервисом);
+реализация — по плану `docs/superpowers/plans/2026-12-25-go-rewrite.md`.
 Ветка для работ: `go-rewrite` (ответвление от `main`).
 
 ## 1. Смысл и зачем
@@ -63,8 +64,11 @@ asyncio, в отсутствии зоопарка фреймворков. Не �
 
 ## 3. Ограничения
 
-- Сервер `192.168.1.100`: Debian, docker + compose v2, **Go нет**. WSL kali: go 1.24.9, docker 28.5.2,
-  есть выход в `proxy.golang.org` и `go.dev` (последний стабильный Go — 1.27.5).
+- Сервер `192.168.1.100`: Debian, docker + compose v2, **Go нет**. WSL kali: системный go 1.24.9,
+  в кэше модулей распакован рабочий go 1.26.6
+  (`/home/kali/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.26.6.linux-amd64/bin/go`, с
+  `GOTOOLCHAIN=local`), docker 28.5.2. Сеть медленная: `proxy.golang.org` ~60 КБ/с,
+  `goproxy.cn` ~210 КБ/с, `go.dev` ~90 КБ/с.
 - Все сервисы живые; данные в работе; секреты только в env-файлах на сервере (`/etc/homeapp/*.env`,
   `/etc/lab-bridge.env`, `/etc/orbit/catalog.env`, `hub/hub.env`), в репо/доки/коммиты не попадают.
 - Деплой-чеккаут на сервере `/media/debian/service_disk/home_service` тянет `origin/main` из
@@ -88,8 +92,9 @@ asyncio, в отсутствии зоопарка фреймворков. Не �
   Риск снимается дифференциальной сверкой Go⇄Python (Python — эталон, пока не удалён), бэкапами
   и откатом по сервису из §5.11.
 
-Решения владельца: язык — Go; объём — `hub`, `homeapp`, `lab-bridge`, `orbit` (Homarr не трогать);
-неиспользуемые файлы удалить; путь — большой залп.
+Решения владельца: язык — Go; объём — `hub`, `homeapp`, `lab-bridge`, `orbit` плюс включённый
+отдельным решением `home-catalog` (Homarr не трогать); неиспользуемые файлы удалить; путь — большой
+залп.
 
 ## 5. Дизайн
 
@@ -123,7 +128,7 @@ docs/, README.md, STUDIO*.md, STUDY.md, audit-*.md, ТЗ  — остаются
 
 Пока идёт работа в ветке, Python-каталоги (`hub/*.py`, `homeapp/app`, `orbit/*.py`,
 `lab-bridge/*.py`) остаются на месте как эталон и удаляются одним коммитом cutover (§5.12).
-Модуль называется `github.com/Faton6/home-lab`; Go 1.27.x, в `go.mod` `go 1.27.0`.
+Модуль называется `github.com/Faton6/home-lab`; Go 1.26.x, в `go.mod` `go 1.26.0`.
 
 ### 5.2 Зависимости (версии закреплены в go.mod/go.sum)
 
@@ -138,8 +143,10 @@ docs/, README.md, STUDIO*.md, STUDY.md, audit-*.md, ТЗ  — остаются
 Всё остальное — stdlib: `net/http` (ServeMux с методами и `{param}`), `database/sql`, `archive/zip`,
 `crypto/*`, `os/exec`, `embed`, `time/tzdata` (встраиваем зону). Fernet — свой `internal/fernet`
 (~80 строк, только stdlib) с тестом на фикстуре, сгенерированной Python `cryptography`.
-Toolchain: собираем `golang:1.27-bookworm` в docker; локально в WSL go 1.24.9 подтянет toolchain
-по `go.mod` (`GOTOOLCHAIN=auto`) или доустановить 1.27.5.
+Toolchain: Go 1.26.6 — образ сборки `golang:1.26-bookworm`; локально в WSL — распакованный
+`…/toolchain@v0.0.1-go1.26.6.linux-amd64/bin/go` с `GOTOOLCHAIN=local` (системный go 1.24.9
+не годится: зависимости требуют `go 1.26.0`). Для загрузок модулей задавать
+`GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct` — прямой proxy.golang.org медленный.
 
 ### 5.3 Общие правила паритета (грабли)
 
@@ -241,7 +248,7 @@ Collabora/Portainer (probe/diagnose), GitHub API (COURSE_REPO), Web Push.
 `hub healthcheck` (GET `127.0.0.1:8787/health`, код возврата).
 Web-статика, `first.json`, `brief.md` встраиваются в бинарь; URL не меняются (`hub/web/` остаётся
 на месте, `hub/test_ui.cjs` продолжает работать).
-Dockerfile: `golang:1.27-bookworm` → `debian:bookworm-slim` + `ffmpeg ca-certificates tzdata`,
+Dockerfile: `golang:1.26-bookworm` → `debian:bookworm-slim` + `ffmpeg ca-certificates tzdata`,
 uid 10001 `studio`, `/data`; `read_only` контейнера как сейчас; healthcheck
 `["CMD","/app/hub","healthcheck"]`. `compose.studio.yml`: `build: {context: ., dockerfile: hub/Dockerfile}`;
 `studio.sh`: diagnose через `/app/hub diagnose`.
@@ -381,8 +388,7 @@ QR: матрица через `skip2/go-qrcode`, SVG — по матрице (к
 `/run/home-catalog/api.sock` 0600 uid 10001), который вызывает `/opt/home-catalog/self-host` и
 парсит `ss`/`docker ps`. Его `/lab/catalog*` вызывает homeapp (`api`), а на доске `apps` висит виджет.
 Это пятый и самый маленький сервис (~290 строк), но без него пришлось бы оставить Python в проде и
-городить смешанный Go↔Python-мост через сокет. **Включаю в перенос**; если владелец захочет оставить
-его на Python — вырезается из объёма без влияния на остальные сервисы.
+городить смешанный Go↔Python-мост через сокет. **Включён в перенос по решению владельца (25.12.2026).**
 
 Контракт: `POST /catalog`, `/job`, `/plan`, `/install` (202), `/domain`; коды 200 / 409
 `{"detail":"..."}` / 503 `{"detail":"..."}`; тело 0 < len ≤ 2048; socket activation —
@@ -410,7 +416,7 @@ socket-юнит без изменений; `/opt/home-catalog/self-host` не т
 | `deploy/orbit/orbit.service` | `ExecStart=/opt/orbit/orbit --host 0.0.0.0 --port 8765` |
 | `deploy/home-catalog/home-catalog.service` | `ExecStart=/opt/home-catalog/catalog` |
 | `.dockerignore` (новый, корень) | `.git`, `homarr`, `manager.log`, `__pycache__`, `*.db`, `docs`, `tools`, `hermes`, `deploy` |
-| `deploy/build-binaries.sh` (новый) | сборка статических бинарей (`CGO_ENABLED=0`) в `dist/` через `docker run --rm -v "$PWD":/src -w /src golang:1.27-bookworm go build ./cmd/<name>` |
+| `deploy/build-binaries.sh` (новый) | сборка статических бинарей (`CGO_ENABLED=0`) в `dist/` через `docker run --rm -v "$PWD":/src -w /src golang:1.26-bookworm go build ./cmd/<name>` |
 | без изменений | `deploy/homeapp/homeapp.service`, `hermes-gateway.service`, `deploy/home-manager/*`, `deploy/omniroute/*`, `deploy/lab-bridge/lab-bridge-fw.service`, `sudoers-lab-bridge`, `scripts/*` (кроме `update-homeapp.sh`), `deploy/orbit/catalog.conf`, `export_catalog.py`, `orbit-*.timer/service`, `deploy/home-catalog/home-catalog.socket` |
 
 **Серверные копии deploy-файлов (вне git-чекаута).** На .100 часть изменённых файлов живёт не в
@@ -438,7 +444,7 @@ restart), см. §5.11.
 
 ### 5.10 Тесты, дифференциальная сверка, живая проверка
 
-1. **Go-тесты.** `gofmt -l` пуст, `go vet ./...`, `go test ./...` (WSL, Go 1.27): портированные
+1. **Go-тесты.** `gofmt -l` пуст, `go vet ./...`, `go test ./...` (WSL, Go 1.26.6): портированные
    94 сценария + новые на паритетные грабли (JSON-экранирование, strict-валидация, range,
    Fernet, webpush-ключ, парсеры).
 2. **Дифференциальная сверка Go⇄Python** (на ветке, пока Python на месте; harness в `parity/`
