@@ -237,7 +237,7 @@ func (a *App) loop(ctx context.Context, every time.Duration, fn func(context.Con
 ### Task 10: hub — viblearn (coursekit, ops, демо, воркеры, Web Push)
 
 **Files:**
-- Create: `internal/hub/coursekit.go`, `internal/hub/study.go`, `internal/hub/study_workers.go`, `internal/hub/push.go`, `internal/hub/study_test.go`; Modify: `internal/hub/server.go` (маршруты `/study`, `/agent/study`).
+- Create: `internal/hub/coursekit.go`, `internal/hub/study.go`, `internal/hub/study_workers.go`, `internal/hub/push.go`, `internal/hub/study_test.go`, `internal/hub/testdata/push_fixture.json`, `internal/hub/testdata/push_fixture_gen.py`; Modify: `internal/hub/server.go` (маршруты `/study`, `/agent/study`).
 
 **Interfaces:**
 ```go
@@ -299,7 +299,7 @@ func (a *App) botOnce(ctx context.Context)
 ### Task 13: Дифференциальная сверка hub Go⇄Python
 
 **Files:**
-- Create: `parity/harness.go`, `parity/hub_test.go`, `parity/hub_cases.go`.
+- Create: `parity/harness.go`, `parity/hub_test.go`, `parity/hub_cases.go`, `parity/hub_py.py` (Python-обёртка: импортирует `hub/server.py` и отдаёт `app` через waitress без старта фоновых потоков).
 
 **Interfaces:**
 ```go
@@ -313,7 +313,7 @@ type Case struct{ Method, Path, Body string; Headers map[string]string; SaveCook
 
 **Steps:**
 - [ ] Окружение: `python3 -m venv /tmp/ha-venv && /tmp/ha-venv/bin/pip install -r homeapp/requirements.txt requests waitress pywebpush cryptography`.
-- [ ] `hub_test.go` (пропускать без `PARITY=1`): подготовить temp `DATA`: запустить Python hub (`cd hub && python3 server.py` с env `HUB_PASSWORD`, `DATA`) один раз для инициализации БД и `/study op=demo` через HTTP, остановить, скопировать каталог для Go. Поднять Python и Go (`hub.New` + `httptest.NewServer`) на одинаковых данных. Матрица `hub_cases.go`: `/health`, `/entry`, статика; `/login` (ok, неверный, и без Origin), `/state` (все фильтры, `q`, `page`, `status`, без query), `/study` (catalog, read, answer по шагам, clock, demo, publicKey, import), `/action` (slot/save/reject/restore/cancel/generate/retry), `/export/{id}?rev=`, `/media` (Range), `/delivery` (плохой HMAC), `/connections` (GET/POST валид/невалид), `/pair`, `/logout`. Игнорировать volatile-ключи: `health`, `page`? нельзя — сравнивать; `ignore` только для `health` (фоновый probe) и `jobs[*].note/status` при активных воркерах (остановить воркеры у Go: `Config` не запускает циклы внутри `hub.New` — циклы в cmd; значит Go-обработчик без воркеров; python script для parity запускает WSGI `app` без `j.start()` — отдельный `parity/hub_py.py`, который импортирует server.py и отдаёт `app` через waitress без старта потоков).
+- [ ] `hub_test.go` (пропускать без `PARITY=1`): подготовить temp `DATA`: запустить Python hub (`cd hub && python3 server.py` с env `HUB_PASSWORD`, `DATA`) один раз для инициализации БД и `/study op=demo` через HTTP, остановить, скопировать каталог для Go. Поднять Python и Go (`hub.New` + `httptest.NewServer`) на одинаковых данных. Матрица `hub_cases.go`: `/health`, `/entry`, статика; `/login` (ok, неверный, и без Origin), `/state` (все фильтры, `q`, `page`, `status`, без query), `/study` (catalog, read, answer по шагам, clock, demo, publicKey, import), `/action` (slot/save/reject/restore/cancel/generate/retry), `/export/{id}?rev=`, `/media` (Range), `/delivery` (плохой HMAC), `/connections` (GET/POST валид/невалид), `/pair`, `/logout`. Игнорировать volatile-ключи: `ignore` только для `health` (фоновый probe) и `jobs[*].note/status` при активных воркерах (остановить воркеры у Go: `hub.New` не запускает циклы — они в cmd; python-обёртка `parity/hub_py.py` отдаёт WSGI `app` без `j.start()`).
 - [ ] Запуск: `PARITY=1 PARITY_PYTHON=/tmp/ha-venv/bin/python go test ./parity -run TestHubParity -v` — PASS (расхождения чинить в Go; если расход в Python — зафиксировать в спеке-примечании и повторить).
 - [ ] Commit: `test(parity): дифференциальная сверка hub Go⇄Python на одинаковых данных`.
 
