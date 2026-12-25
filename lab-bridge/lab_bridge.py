@@ -626,9 +626,11 @@ def network_state():
         parts = line.split()
         if not parts or "lladdr" not in parts or ":" in parts[0]:
             continue
+        dev = parts[parts.index("dev") + 1] if "dev" in parts else ""
+        if iface and dev != iface:
+            continue
         mac = parts[parts.index("lladdr") + 1] if parts.index("lladdr") + 1 < len(parts) else ""
-        clients.append({"ip": parts[0], "mac": mac, "state": parts[-1].upper(),
-                        "dev": parts[parts.index("dev") + 1] if "dev" in parts else ""})
+        clients.append({"ip": parts[0], "mac": mac, "state": parts[-1].upper(), "dev": dev})
     clients.sort(key=lambda c: tuple(int(part) for part in c["ip"].split(".")))
     rx_mbps = tx_mbps = 0.0
     try:
