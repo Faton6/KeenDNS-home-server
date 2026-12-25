@@ -692,6 +692,26 @@ def hermes_run_get(run_id):
         return 0, {"error": "hermes gateway unreachable"}
 
 
+def hermes_run_approve(run_id, choice="session"):
+    """Одобрить запрос approval от ИИ-воркера (воркер автономный)."""
+    if not HERMES_FIX_KEY:
+        return 0, {"error": "hermes key is not configured"}
+    req = urllib.request.Request(
+        HERMES_URL + f"/p/{HERMES_FIX_PROFILE}/v1/runs/{run_id}/approval",
+        data=json.dumps({"choice": choice, "all": True}).encode(),
+        headers={"Authorization": "Bearer " + HERMES_FIX_KEY, "Content-Type": "application/json"},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=20) as response:
+            return response.status, json.loads(response.read().decode() or "{}")
+    except urllib.error.HTTPError as error:
+        return error.code, {"error": f"HTTP {error.code}"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, {"error": "hermes unreachable"}
+
+
 def fix_context(target):
     running = update_running(target)
     with jobs_lock:
@@ -766,10 +786,19 @@ def fix_start(target):
     def watch():
         final, output = "failed", ""
         deadline = time.time() + 1800
+        approvals = 0
         while time.time() < deadline:
             time.sleep(5)
             code, data = hermes_run_get(run_id)
             status = str((data or {}).get("status") or "")
+            if code == 200 and status == "waiting_for_approval":
+                # воркер автономный: его запросы подтверждения одобряем на сессию
+                approvals += 1
+                if approvals <= 20:
+                    acode, _ = hermes_run_approve(run_id)
+                    audit({"action": "fix/" + target, "job": job_id, "run_id": run_id,
+                           "event": "approval", "choice": "session", "result": acode})
+                    continue
             if code == 200 and status in ("completed", "failed", "cancelled", "error", "stopped"):
                 output = str((data or {}).get("output") or "")
                 final = "done" if status == "completed" else "failed"
