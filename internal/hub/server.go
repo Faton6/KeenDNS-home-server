@@ -247,7 +247,19 @@ func (a *App) route(p *reply, r *http.Request) error {
 			p.send(http.StatusForbidden, "", nil)
 			return nil
 		}
-		// POST /agent/study (study.ingest) подключается в Task 10.
+		// POST /agent/study: приём пакета курса (study.ingest) по pairing-токену
+		// STUDY_AGENT_TOKEN или выданному device (connectors.paired в Python).
+		if path == "/agent/study" {
+			if !a.Paired(r.Header.Get("Authorization")) {
+				p.send(http.StatusForbidden, "", nil)
+				return nil
+			}
+			result, err := a.ingestStudy(r.Context(), req)
+			if err != nil {
+				return err
+			}
+			return p.json(http.StatusOK, result)
+		}
 		if path == "/pair" {
 			object, ok := req.(map[string]any)
 			if !ok {
@@ -294,7 +306,18 @@ func (a *App) route(p *reply, r *http.Request) error {
 		a.srv.mu.Unlock()
 		return p.json(http.StatusOK, map[string]any{"ok": true})
 	}
-	// POST /study (viblearn) подключается в Task 10.
+	// POST /study (viblearn): study.handle(req); ошибки валидации → 400.
+	if path == "/study" && method == http.MethodPost {
+		object, ok := req.(map[string]any)
+		if !ok {
+			return errBadRequest // TypeError: req["op"] у не-объекта → 400
+		}
+		result, err := a.handleStudy(r.Context(), object)
+		if err != nil {
+			return err
+		}
+		return p.json(http.StatusOK, result)
+	}
 	if path == "/diagnose" && method == http.MethodPost {
 		return a.postDiagnose(p, r)
 	}

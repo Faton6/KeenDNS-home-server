@@ -526,8 +526,10 @@ func TestPostChecks(t *testing.T) {
 	if rec := f.postRaw(t, "/study", hugeBody, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("/study тело 950000 байт: код %d, ожидался 400", rec.Code)
 	}
-	if rec := f.postRaw(t, "/agent/study", studyBody, nil); rec.Code != http.StatusUnauthorized {
-		t.Errorf("/agent/study тело 100000 байт: код %d, ожидался 401 (лимит 950000)", rec.Code)
+	// /agent/study без токена агента: размер проходит (лимит 950000), но
+	// pairing-проверка (connectors.paired) даёт 403 — как в Python.
+	if rec := f.postRaw(t, "/agent/study", studyBody, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("/agent/study тело 100000 байт: код %d, ожидался 403 (лимит 950000, pairing)", rec.Code)
 	}
 	if rec := f.postRaw(t, "/agent/study", hugeBody, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("/agent/study тело 950000 байт: код %d, ожидался 400", rec.Code)
