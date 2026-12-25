@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -805,6 +806,7 @@ func TestHubErrorMapping(t *testing.T) {
 		{"state 409", stateOnly(409, ""), nil, "/studio/state", "", 409, "refresh and check the current state"},
 		{"state 404", stateOnly(404, ""), nil, "/studio/state", "", 502, "studio hub unavailable"},
 		{"state 500", stateOnly(500, "boom"), nil, "/studio/state", "", 502, "studio hub unavailable"},
+		{"state 302", stateOnly(302, unitHubData), nil, "/studio/state", "", 502, "studio hub unavailable"},
 		{"state non-json", stateOnly(200, "oops"), nil, "/studio/state", "", 502, "studio hub unavailable"},
 		{"state trailing data", stateOnly(200, `{"posts":[]} tail`), nil, "/studio/state", "", 502, "studio hub unavailable"},
 		{"state list", stateOnly(200, `[]`), nil, "/studio/state", "", 502, "invalid response"},
@@ -815,6 +817,7 @@ func TestHubErrorMapping(t *testing.T) {
 		{"action ok 1", actionHub(200, `{"ok":1}`), nil, "/studio/posts/1/action", `{"rev":3,"action":"reject"}`, 502, "studio did not confirm"},
 		{"action 400", actionHub(400, ""), nil, "/studio/posts/1/action", `{"rev":3,"action":"reject"}`, 409, "refresh and check the current state"},
 		{"action 404", actionHub(404, ""), nil, "/studio/posts/1/action", `{"rev":3,"action":"reject"}`, 502, "studio hub unavailable"},
+		{"action 307", actionHub(307, `{"ok":true}`), nil, "/studio/posts/1/action", `{"rev":3,"action":"reject"}`, 502, "studio hub unavailable"},
 		{"action non-json", actionHub(200, "oops"), nil, "/studio/posts/1/action", `{"rev":3,"action":"reject"}`, 502, "studio hub unavailable"},
 	}
 	for _, tc := range cases {
@@ -830,6 +833,31 @@ func TestHubErrorMapping(t *testing.T) {
 				t.Fatalf("got %d %s; want %d %q", r.status, r.body, tc.status, tc.detail)
 			}
 		})
+	}
+}
+
+func TestInternalErrorLogsCause(t *testing.T) {
+	hub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"posts":"broken"}`)
+	})
+	f := newRawAPI(t, hub, nil)
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	r := f.get("/studio/state", "")
+	if r.status != 500 || r.body != "Internal Server Error\n" {
+		t.Fatalf("internal error response = %d %q", r.status, r.body)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "posts") {
+		t.Fatalf("internal error cause not logged to stderr: %q", logged)
+	}
+	for _, leak := range []string{testWidgetToken, testStudioToken, "broken"} {
+		if strings.Contains(logged, leak) {
+			t.Fatalf("internal error log leaks %q: %q", leak, logged)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"encoding/json"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -49,8 +50,12 @@ func fail(status int, detail string) *httpErr {
 }
 
 // internalErr — необработанное исключение обработчика: FastAPI отдаёт 500
-// текстом "Internal Server Error" (без деталей).
-func internalErr() *httpErr {
+// текстом "Internal Server Error" (без деталей), а причину пишет в stderr
+// (uvicorn traceback), не раскрывая её клиенту.
+func internalErr(err error) *httpErr {
+	if err != nil {
+		log.Printf("homeapp: internal error: %v", err)
+	}
 	return &httpErr{status: http.StatusInternalServerError}
 }
 

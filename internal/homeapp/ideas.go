@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -113,12 +114,12 @@ func (a *api) inbox(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	db, err := a.openIdeas()
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: inbox: open: %w", err))
 	}
 	defer db.Close()
 	var total int64
 	if err := db.QueryRow("SELECT COUNT(*) FROM ideas" + where).Scan(&total); err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: inbox: count: %w", err))
 	}
 	pages := int((total + 11) / 12)
 	if pages < 1 {
@@ -133,7 +134,7 @@ func (a *api) inbox(w http.ResponseWriter, r *http.Request) *httpErr {
 		12*(page-1),
 	)
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: inbox: query: %w", err))
 	}
 	defer rows.Close()
 	ideas := make([]ideaJSON, 0, ideasPageSize)
@@ -143,11 +144,11 @@ func (a *api) inbox(w http.ResponseWriter, r *http.Request) *httpErr {
 		var created sql.NullString
 		var archived sql.NullInt64
 		if err := rows.Scan(&id, &kind, &note, &created, &archived); err != nil {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: inbox: scan: %w", err))
 		}
 		label, known := ideaLabels[kind]
 		if !known {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: inbox: неизвестный kind %q", kind))
 		}
 		var createdValue any
 		if created.Valid {
@@ -167,7 +168,7 @@ func (a *api) inbox(w http.ResponseWriter, r *http.Request) *httpErr {
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: inbox: rows: %w", err))
 	}
 	jsonx.Write(w, http.StatusOK, "", inboxResponse{Ideas: ideas, Pages: pages, Page: page})
 	return nil
@@ -209,7 +210,7 @@ func (a *api) remember(w http.ResponseWriter, r *http.Request) *httpErr {
 	key := kind + ":" + strings.Join(strings.Fields(strings.ToLower(note)), " ")
 	db, err := a.openIdeas()
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: remember: open: %w", err))
 	}
 	defer db.Close()
 	var ideaID int64
@@ -247,7 +248,7 @@ func (a *api) remember(w http.ResponseWriter, r *http.Request) *httpErr {
 		return nil
 	})
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: remember: write: %w", err))
 	}
 	jsonx.Write(w, http.StatusOK, "", rememberResponse{OK: true, ID: ideaID, Result: result})
 	return nil
@@ -260,16 +261,16 @@ func (a *api) archive(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	db, err := a.openIdeas()
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: archive: open: %w", err))
 	}
 	defer db.Close()
 	res, err := db.Exec("UPDATE ideas SET archived=1 WHERE id=?", ideaID)
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: archive: update: %w", err))
 	}
 	changed, err := res.RowsAffected()
 	if err != nil {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: archive: rows affected: %w", err))
 	}
 	if changed == 0 {
 		return fail(http.StatusNotFound, "idea missing")

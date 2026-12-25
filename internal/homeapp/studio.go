@@ -357,17 +357,17 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	postsRaw, ok := s["posts"].([]any)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: state: posts не список (%T)", s["posts"]))
 	}
 	posts := make([]map[string]any, 0, len(postsRaw))
 	for _, raw := range postsRaw {
 		post, ok := raw.(map[string]any)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: пост не объект (%T)", raw))
 		}
 		kind, ok := post["kind"].(string)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: kind поста не строка (%T)", post["kind"]))
 		}
 		if _, known := kindLabels[kind]; known {
 			posts = append(posts, post)
@@ -383,7 +383,7 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 		for _, post := range posts {
 			card, err := cardOf(post)
 			if err != nil {
-				return internalErr()
+				return internalErr(err)
 			}
 			if section != "all" && card.Section != section {
 				continue
@@ -419,36 +419,36 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 		var hasPage bool
 		pageOut, hasPage = s["page"]
 		if !hasPage {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: нет page"))
 		}
 		for _, post := range posts {
 			card, err := cardOf(post)
 			if err != nil {
-				return internalErr()
+				return internalErr(err)
 			}
 			rows = append(rows, card)
 		}
 	}
 	jobsRaw, ok := s["jobs"].([]any)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: state: jobs не список (%T)", s["jobs"]))
 	}
 	jobs := make([]jobJSON, 0, len(jobsRaw))
 	for _, raw := range jobsRaw {
 		job, ok := raw.(map[string]any)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: job не объект (%T)", raw))
 		}
 		kind, ok := job["kind"].(string)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: kind задания не строка (%T)", job["kind"]))
 		}
 		if _, known := kindLabels[kind]; !known {
 			continue
 		}
 		card, err := jobCardOf(job)
 		if err != nil {
-			return internalErr()
+			return internalErr(err)
 		}
 		jobs = append(jobs, card)
 	}
@@ -456,7 +456,7 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 	if raw, has := s["integrations"]; has {
 		value, ok := raw.(map[string]any)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: integrations не объект (%T)", raw))
 		}
 		flags = value
 	}
@@ -465,27 +465,27 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 		if raw, has := s["publicUrl"]; has {
 			text, ok := raw.(string)
 			if !ok {
-				return internalErr()
+				return internalErr(fmt.Errorf("homeapp: state: publicUrl не строка (%T)", raw))
 			}
 			publicSource = text
 		}
 	}
 	zone, hasZone := s["zone"]
 	if !hasZone {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: state: нет zone"))
 	}
 	researchSlot, hasResearch := s["research"]
 	mediaSlot, hasMedia := s["media"]
 	if !hasResearch || !hasMedia {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: state: нет research или media"))
 	}
 	researchText, err := scheduleOf(researchSlot)
 	if err != nil {
-		return internalErr()
+		return internalErr(err)
 	}
 	mediaText, err := scheduleOf(mediaSlot)
 	if err != nil {
-		return internalErr()
+		return internalErr(err)
 	}
 	integrations := make([]integrationJSON, 0, len(integrationNames))
 	for _, name := range integrationNames {
@@ -495,7 +495,7 @@ func (a *api) studioState(w http.ResponseWriter, r *http.Request) *httpErr {
 	for _, kind := range kindOrder {
 		value, has := s[kind]
 		if !has {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: state: нет %s", kind))
 		}
 		slots[kind] = value
 	}
@@ -542,24 +542,24 @@ func (a *api) current(postID, rev int64) (map[string]any, *httpErr) {
 	}
 	postsRaw, ok := s["posts"].([]any)
 	if !ok {
-		return nil, internalErr()
+		return nil, internalErr(fmt.Errorf("homeapp: current: posts не список (%T)", s["posts"]))
 	}
 	var found map[string]any
 	for _, raw := range postsRaw {
 		post, ok := raw.(map[string]any)
 		if !ok {
-			return nil, internalErr()
+			return nil, internalErr(fmt.Errorf("homeapp: current: пост не объект (%T)", raw))
 		}
 		kind, ok := post["kind"].(string)
 		if !ok {
-			return nil, internalErr()
+			return nil, internalErr(fmt.Errorf("homeapp: current: kind поста не строка (%T)", post["kind"]))
 		}
 		if _, known := kindLabels[kind]; !known {
 			continue
 		}
 		id, ok := pyIntValue(post["id"])
 		if !ok {
-			return nil, internalErr()
+			return nil, internalErr(fmt.Errorf("homeapp: current: id не int (%T)", post["id"]))
 		}
 		if id == postID {
 			found = post
@@ -571,7 +571,7 @@ func (a *api) current(postID, rev int64) (map[string]any, *httpErr) {
 	}
 	currentRev, ok := pyIntValue(found["rev"])
 	if !ok {
-		return nil, internalErr()
+		return nil, internalErr(fmt.Errorf("homeapp: current: rev не int (%T)", found["rev"]))
 	}
 	if currentRev != rev {
 		return nil, fail(http.StatusConflict, "post changed")
@@ -626,7 +626,7 @@ func (a *api) transition(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	state, ok := post["state"].(string)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: action: state не строка (%T)", post["state"]))
 	}
 	if state != expected {
 		return fail(http.StatusConflict, "invalid transition")
@@ -686,11 +686,11 @@ func (a *api) save(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	state, ok := post["state"].(string)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: save: state не строка (%T)", post["state"]))
 	}
 	kind, ok := post["kind"].(string)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: save: kind не строка (%T)", post["kind"]))
 	}
 	allowed := false
 	for _, candidate := range channelsOf(kind) {
@@ -704,7 +704,7 @@ func (a *api) save(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	data, ok := post["data"].(map[string]any)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: save: data не объект (%T)", post["data"]))
 	}
 	copyMap := make(map[string]any, 3)
 	for _, key := range channelsOf(kind) {
@@ -761,7 +761,7 @@ type generateBody struct {
 func ready(s map[string]any, kind string) *httpErr {
 	flags, ok := s["integrations"].(map[string]any)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: ready: integrations не объект (%T)", s["integrations"]))
 	}
 	required := "Hermes Gateway"
 	if kind == "media" {
@@ -839,24 +839,24 @@ func (a *api) retry(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	jobsRaw, ok := s["jobs"].([]any)
 	if !ok {
-		return internalErr()
+		return internalErr(fmt.Errorf("homeapp: retry: jobs не список (%T)", s["jobs"]))
 	}
 	var job map[string]any
 	for _, raw := range jobsRaw {
 		candidate, ok := raw.(map[string]any)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: retry: job не объект (%T)", raw))
 		}
 		kind, ok := candidate["kind"].(string)
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: retry: kind задания не строка (%T)", candidate["kind"]))
 		}
 		if _, known := kindLabels[kind]; !known {
 			continue
 		}
 		candidateID, ok := pyIntValue(candidate["id"])
 		if !ok {
-			return internalErr()
+			return internalErr(fmt.Errorf("homeapp: retry: id задания не int (%T)", candidate["id"]))
 		}
 		if candidateID == id {
 			job = candidate
@@ -868,7 +868,7 @@ func (a *api) retry(w http.ResponseWriter, r *http.Request) *httpErr {
 	}
 	card, err := jobCardOf(job)
 	if err != nil {
-		return internalErr()
+		return internalErr(err)
 	}
 	if !card.Retry {
 		return fail(http.StatusConflict, "not retryable")

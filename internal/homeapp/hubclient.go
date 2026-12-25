@@ -41,7 +41,7 @@ func (a *api) hubRequest(path string, body any) (map[string]any, *httpErr) {
 	if body != nil {
 		data, err := jsonx.Marshal(body)
 		if err != nil {
-			return nil, internalErr()
+			return nil, internalErr(fmt.Errorf("homeapp: hub: marshal: %w", err))
 		}
 		method = http.MethodPost
 		reader = bytes.NewReader(data)
@@ -68,8 +68,9 @@ func (a *api) hubRequest(path string, body any) (map[string]any, *httpErr) {
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusConflict {
 		return nil, fail(http.StatusConflict, "refresh and check the current state")
 	}
-	if resp.StatusCode >= 400 {
-		// httpx raise_for_status(): 4xx/5xx → HTTPError → 502.
+	if resp.StatusCode >= 300 {
+		// httpx raise_for_status(): 3xx/4xx/5xx → HTTPError → 502
+		// (follow_redirects=False — редиректы не выполняются).
 		return nil, fail(http.StatusBadGateway, "studio hub unavailable")
 	}
 	raw, err := io.ReadAll(resp.Body)
