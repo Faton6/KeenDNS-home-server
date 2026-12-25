@@ -100,3 +100,36 @@ def test_updates_endpoints(monkeypatch):
     assert client.post("/lab/updates/evil/fix", headers=TOKEN).status_code == 422
     assert ("POST", "http://lab.invalid/updates/hub") in seen
     assert ("POST", "http://lab.invalid/updates/hub/fix") in seen
+
+
+def test_modules_endpoints(monkeypatch):
+    _env(monkeypatch)
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, str(request.url), request.content.decode()))
+        if request.method == "POST":
+            return httpx.Response(200, json={"ok": True, "name": "orbit", "state": "on"})
+        return httpx.Response(200, json={"ok": True, "modules": [], "always_on": [{"name": "immich"}]})
+
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(lab.httpx, "AsyncClient", lambda **kw: orig(transport=httpx.MockTransport(handler), **kw))
+    response = client.get("/lab/modules/status", headers=TOKEN)
+    assert response.status_code == 200 and response.json()["ok"] is True
+    assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"hours": 2, "days": 1}).status_code == 200
+    import json
+
+    assert any(
+        method == "POST" and url == "http://lab.invalid/modules/orbit/on"
+        and json.loads(body) == {"hours": 2, "days": 1}
+        for method, url, body in seen
+    )
+    assert client.post("/lab/modules/orbit/off", headers=TOKEN).status_code == 200
+    assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"hours": 0, "days": 0}).status_code == 200
+    assert client.post("/lab/modules/immich/off", headers=TOKEN).status_code == 422
+    assert client.post("/lab/modules/evil/on", headers=TOKEN).status_code == 422
+    assert client.post("/lab/modules/orbit/explode", headers=TOKEN).status_code == 422
+    assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"hours": 999}).status_code == 422
+    assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"bogus": 1}).status_code == 422

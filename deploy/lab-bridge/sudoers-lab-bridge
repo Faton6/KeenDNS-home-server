@@ -4,3 +4,14 @@ homeagent ALL=(debian) NOPASSWD: /usr/bin/cat /home/debian/.hermes/gateway_state
 # Update scripts (fixed, root-owned, no arguments): lab-bridge and the Hermes fix worker may run them.
 homeagent ALL=(root) NOPASSWD: /opt/lab-bridge/scripts/update-hub.sh, /opt/lab-bridge/scripts/update-homarr.sh, /opt/lab-bridge/scripts/update-immich.sh, /opt/lab-bridge/scripts/update-homeapp.sh
 debian ALL=(root) NOPASSWD: /opt/lab-bridge/scripts/update-hub.sh, /opt/lab-bridge/scripts/update-homarr.sh, /opt/lab-bridge/scripts/update-immich.sh, /opt/lab-bridge/scripts/update-homeapp.sh
+
+# Modules widget: fixed module power switches and state probe.
+homeagent ALL=(root) NOPASSWD: \
+    /opt/lab-bridge/scripts/module-status.sh, \
+    /opt/lab-bridge/scripts/module.sh hub on, /opt/lab-bridge/scripts/module.sh hub off, \
+    /opt/lab-bridge/scripts/module.sh orbit on, /opt/lab-bridge/scripts/module.sh orbit off, \
+    /opt/lab-bridge/scripts/module.sh omniroute on, /opt/lab-bridge/scripts/module.sh omniroute off, \
+    /opt/lab-bridge/scripts/module.sh hermes on, /opt/lab-bridge/scripts/module.sh hermes off, \
+    /opt/lab-bridge/scripts/module.sh nextcloud on, /opt/lab-bridge/scripts/module.sh nextcloud off, \
+    /opt/lab-bridge/scripts/module.sh docmost on, /opt/lab-bridge/scripts/module.sh docmost off, \
+    /opt/lab-bridge/scripts/module.sh music on, /opt/lab-bridge/scripts/module.sh music off

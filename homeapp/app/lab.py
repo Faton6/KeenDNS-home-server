@@ -327,3 +327,27 @@ async def updates_fix(target: str):
         raise HTTPException(422, "unsupported target")
     data, _ = await _call("POST", f"/updates/{target}/fix", "LAB_TOKEN_CONTROL")
     return JSONResponse(data, status_code=202)
+
+
+MODULES = ("hub", "orbit", "omniroute", "hermes", "nextcloud", "docmost", "music")
+
+
+class ModulePower(Strict):
+    hours: int = Field(0, ge=0, le=168)
+    days: int = Field(0, ge=0, le=365)
+
+
+@router.get("/modules/status")
+async def modules_status():
+    return (await _call("GET", "/modules/status"))[0]
+
+
+@router.post("/modules/{name}/{action}", dependencies=[Depends(writable)])
+async def module_switch(name: str, action: str, body: ModulePower | None = None):
+    if name not in MODULES:
+        raise HTTPException(422, "unsupported module")
+    if action not in ("on", "off"):
+        raise HTTPException(422, "unsupported action")
+    payload = body.model_dump() if body else {}
+    data, _ = await _call("POST", f"/modules/{name}/{action}", "LAB_TOKEN_CONTROL", body=payload)
+    return data

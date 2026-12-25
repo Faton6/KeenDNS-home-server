@@ -5,6 +5,7 @@ from models_widget import TEMPLATE as MODELS_TEMPLATE, REQUESTS as MODELS_REQUES
 from weekbackup_widget import TEMPLATE as WB_TEMPLATE, REQUESTS as WB_REQUESTS
 from orbit_widget import TEMPLATE as ORBIT_TEMPLATE, REQUESTS as ORBIT_REQUESTS
 from updates_widget import TEMPLATE as UPD_TEMPLATE, REQUESTS as UPD_REQUESTS
+from modules_widget import TEMPLATE as MOD_TEMPLATE, REQUESTS as MOD_REQUESTS
 
 
 def get(path):
@@ -284,4 +285,5 @@ WIDGETS = [
     ("Обслуживание · Копии", WB_TEMPLATE, WB_REQUESTS),
     ("Сеть · Подписки", ORBIT_TEMPLATE, ORBIT_REQUESTS),
     ("Обслуживание · Обновления", UPD_TEMPLATE, UPD_REQUESTS),
+    ("AI Lab · Модули", MOD_TEMPLATE, MOD_REQUESTS),
 ]

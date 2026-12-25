@@ -34,3 +34,17 @@ OmniRoute-адаптер входит в штатный `/api` под сесси
   (ключ HERMES_FIX_KEY из /etc/lab-bridge.env, тот же, что у чата) с контекстом ошибки; фоновый
   опрос статуса run (до 30 мин), результат — в /updates/status (поле fix) и в audit.log.
 - Последние результаты хранятся в /var/lib/lab-bridge/updates.json (переживают рестарт).
+
+Модули (включение/выключение крупных модулей с авто-выключением):
+- GET /modules/status — состояние модулей (hub, orbit, omniroute, hermes, nextcloud,
+  docmost, music: active, срок до авто-выключения, остаток; always_on — immich) и ok;
+- POST /modules/{name}/{on|off} — on принимает {"hours": 0..168, "days": 0..365}
+  (0/0 — без ограничения срока); вызов sudo-скрипта `module.sh <name> <on|off>`
+  (root-owned, sudoers — фиксированный список), затем ожидание фактического состояния
+  до 12 с; off снимает срок. Immich выключить нельзя (422).
+- Сроки хранятся в /var/lib/lab-bridge/modules.json; фоновый поток раз в 10 с выключает
+  истёкшие модули (при сбое — повтор через 60 с) и пишет события в audit.log.
+- `module-status.sh` (root) опрашивает docker inspect и systemctl is-active;
+  `module.sh` использует docker compose stop / up -d --no-deps для hub (studio),
+  nextcloud (+collabora, db), docmost (db, redis), music (navidrome) и
+  systemctl --no-block start/stop для orbit, omniroute, hermes-gateway.

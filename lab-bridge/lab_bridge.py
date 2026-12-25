@@ -838,6 +838,182 @@ def updates_status():
     return {"targets": targets, "fix": fix, "fix_active": fix_active, "fix_enabled": bool(HERMES_FIX_KEY)}
 
 
+# ---------------------------------------------------------------- modules
+
+MODULES = {
+    "hub": "Контур · Студия и viblearn",
+    "orbit": "Orbit · Подписки",
+    "omniroute": "OmniRoute · ИИ-шлюз",
+    "hermes": "Hermes · Чат и агенты",
+    "nextcloud": "Nextcloud · Документы",
+    "docmost": "Docmost · Заметки",
+    "music": "Музыка · Navidrome",
+}
+ALWAYS_ON = {"immich": "Immich · Фото"}
+MODULES_FILE = os.path.join(STATE_DIR, "modules.json")
+MODULE_SCRIPT = os.path.join(UPDATES_DIR, "module.sh")
+MODULE_STATUS_SCRIPT = os.path.join(UPDATES_DIR, "module-status.sh")
+modules = {}
+modules_lock = threading.Lock()
+module_action_lock = threading.Lock()
+
+
+def load_modules():
+    try:
+        with open(MODULES_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return
+    items = data.get("modules") if isinstance(data, dict) else None
+    if not isinstance(items, dict):
+        return
+    for name, item in items.items():
+        if name in MODULES and isinstance(item, dict):
+            expires = item.get("expires")
+            if isinstance(expires, (int, float)) and not isinstance(expires, bool):
+                modules[name] = {"expires": float(expires), "set_at": float(item.get("set_at") or 0)}
+
+
+def save_modules():
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = MODULES_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"modules": modules}, fh, ensure_ascii=False)
+        os.replace(tmp, MODULES_FILE)
+    except OSError:
+        pass
+
+
+def module_states():
+    code, out, _ = run(["sudo", "-n", MODULE_STATUS_SCRIPT], timeout=20)
+    if code != 0:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def wait_module_state(name, wanted, tries=12):
+    for _ in range(tries):
+        states = module_states()
+        if states is not None and bool(states.get(name)) == wanted:
+            return True
+        time.sleep(1)
+    return False
+
+
+def duration_text(seconds):
+    seconds = int(max(0, seconds))
+    if seconds < 60:
+        return "<1м"
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days:
+        return f"{days}д {hours}ч" if hours else f"{days}д"
+    if hours:
+        return f"{hours}ч {minutes}м" if minutes else f"{hours}ч"
+    return f"{minutes}м"
+
+
+def modules_status():
+    states = module_states()
+    now = time.time()
+    with modules_lock:
+        saved = {name: dict(entry) for name, entry in modules.items()}
+    rows = []
+    for name, title in MODULES.items():
+        entry = saved.get(name) or {}
+        expires = entry.get("expires")
+        has_expiry = isinstance(expires, (int, float))
+        remaining = int(expires - now) if has_expiry else None
+        active = bool(states.get(name)) if states is not None else False
+        rows.append({
+            "name": name,
+            "title": title,
+            "active": active,
+            "expires": expires if has_expiry else None,
+            "until": stamp(expires) if has_expiry else None,
+            "remaining": remaining,
+            "remaining_text": duration_text(remaining) if remaining and remaining > 0 else "",
+            "expiring": active and has_expiry and remaining is not None and remaining <= 0,
+            "indefinite": active and not has_expiry,
+        })
+    return {
+        "ok": states is not None,
+        "modules": rows,
+        "always_on": [{"name": name, "title": title} for name, title in ALWAYS_ON.items()],
+    }
+
+
+def module_switch(name, action, hours=0, days=0):
+    if name not in MODULES:
+        raise ValueError("unknown module")
+    if action not in ("on", "off"):
+        raise ValueError("unknown action")
+    with module_action_lock:
+        code, out, err = run(["sudo", "-n", MODULE_SCRIPT, name, action], timeout=150)
+        text = sanitize((out or "") + ("\n" + err if err else "")).strip()
+        if code != 0:
+            audit({"action": "module/" + name, "result": "failed", "exit": code, "detail": text[-200:]})
+            return 502, {"error": (text[-300:] or "module switch failed"), "exit": code}
+        now = time.time()
+        with modules_lock:
+            if action == "off":
+                modules.pop(name, None)
+            else:
+                ttl = int(hours) * 3600 + int(days) * 86400
+                if ttl > 0:
+                    modules[name] = {"expires": now + ttl, "set_at": now}
+                else:
+                    modules.pop(name, None)
+            save_modules()
+        changed = wait_module_state(name, action == "on")
+        with modules_lock:
+            entry = dict(modules.get(name) or {})
+        audit({"action": "module/" + name, "result": action, "hours": int(hours), "days": int(days),
+               "exit": code, "state_changed": changed})
+        return 200, {"ok": True, "name": name, "state": action, "changed": changed,
+                     "expires": entry.get("expires"), "status": modules_status()}
+
+
+def module_scheduler():
+    while True:
+        time.sleep(10)
+        now = time.time()
+        with modules_lock:
+            due = [name for name, entry in modules.items()
+                   if isinstance(entry.get("expires"), (int, float)) and entry["expires"] <= now]
+        for name in due:
+            with module_action_lock:
+                with modules_lock:
+                    entry = modules.get(name) or {}
+                    if not entry.get("expires") or entry["expires"] > time.time():
+                        continue
+                code, out, err = run(["sudo", "-n", MODULE_SCRIPT, name, "off"], timeout=150)
+                if code != 0:
+                    with modules_lock:
+                        if name in modules:
+                            modules[name]["expires"] = time.time() + 60
+                            save_modules()
+                    audit({"action": "module/" + name, "event": "expire", "result": "failed", "exit": code})
+                    continue
+                if wait_module_state(name, False, tries=10):
+                    with modules_lock:
+                        modules.pop(name, None)
+                        save_modules()
+                    audit({"action": "module/" + name, "event": "expire", "result": "off"})
+                else:
+                    with modules_lock:
+                        if name in modules:
+                            modules[name]["expires"] = time.time() + 60
+                            save_modules()
+                    audit({"action": "module/" + name, "event": "expire", "result": "still-active"})
+
+
 # ---------------------------------------------------------------- http
 
 
@@ -926,6 +1102,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, weekbackup_logs(query.get("tail", ["40"])[0]))
         if path == "/updates/status":
             return self.reply(200, updates_status())
+        if path == "/modules/status":
+            return self.reply(200, modules_status())
         if path.startswith("/jobs/"):
             with jobs_lock:
                 job = jobs.get(path[len("/jobs/"):])
@@ -984,6 +1162,24 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 3 and parts[0] == "updates" and parts[2] == "fix" and parts[1] in UPDATE_TARGETS:
             code, data = fix_start(parts[1])
             return self.reply(code, data)
+        if len(parts) == 3 and parts[0] == "modules" and parts[2] in ("on", "off"):
+            name = parts[1]
+            if name in ALWAYS_ON:
+                return self.reply(422, {"error": "module is always on"})
+            if name not in MODULES:
+                return self.reply(422, {"error": "unknown module"})
+            if parts[2] == "off":
+                code, data = module_switch(name, "off")
+                return self.reply(code, data)
+            try:
+                hours = int(payload.get("hours") or 0)
+                days = int(payload.get("days") or 0)
+            except (TypeError, ValueError):
+                return self.reply(422, {"error": "invalid duration"})
+            if not 0 <= hours <= 168 or not 0 <= days <= 365 or hours * 3600 + days * 86400 > 366 * 86400:
+                return self.reply(422, {"error": "duration out of range"})
+            code, data = module_switch(name, "on", hours, days)
+            return self.reply(code, data)
         if path == "/wol/local-ai":
             if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", LOCAL_AI_MAC):
                 return self.reply(400, {"error": "MAC не задан"})
@@ -997,6 +1193,8 @@ def main():
         raise SystemExit("lab-bridge: tokens not configured")
     os.makedirs(STATE_DIR, exist_ok=True)
     load_updates()
+    load_modules()
+    threading.Thread(target=module_scheduler, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.serve_forever()
 
