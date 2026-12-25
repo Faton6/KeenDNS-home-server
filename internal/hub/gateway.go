@@ -26,7 +26,8 @@ var errHermes = errors.New("Hermes")
 // errGatewayInvalidJSON — тело ответа gateway не является JSON (ValueError).
 var errGatewayInvalidJSON = errors.New("gateway: ответ не JSON")
 
-// gatewayStatusError — не-200 ответ gateway; текст "HTTP NNN" как в Python.
+// gatewayStatusError — ответ gateway со статусом ошибки: в URL-режиме
+// raise_for_status() (≥ 400), у сокета — != 200. Текст "HTTP NNN" как в Python.
 type gatewayStatusError struct{ code int }
 
 func (e *gatewayStatusError) Error() string { return "HTTP " + strconv.Itoa(e.code) }
@@ -82,7 +83,7 @@ func (a *App) gateway(ctx context.Context, path string, payload []byte, timeout 
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= http.StatusBadRequest {
 			return nil, &gatewayStatusError{resp.StatusCode}
 		}
 		if !json.Valid(data) {

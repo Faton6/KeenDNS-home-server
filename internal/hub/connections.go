@@ -404,39 +404,43 @@ func randomToken(n int) string {
 }
 
 // IssuePair — выпустить одноразовый код привязки (secrets.token_urlsafe(18),
-// жизнь 300 с) или отозвать устройство (revoke=True).
-func (a *App) IssuePair(revoke bool) map[string]string {
+// жизнь 300 с) или отозвать устройство (revoke=True). Ошибка записи
+// connections.json возвращается наружу (в Python OSError → HTTP 500); при
+// ошибке saved и pending/expires не меняются.
+func (a *App) IssuePair(revoke bool) (map[string]string, error) {
 	a.conns.mu.Lock()
 	defer a.conns.mu.Unlock()
 	if revoke {
-		a.conns.pending = ""
-		a.conns.expires = time.Time{}
 		next := make(map[string]string, len(a.conns.saved))
 		for key, value := range a.conns.saved {
 			if key != "device" {
 				next[key] = value
 			}
 		}
-		_ = a.persistLocked(next)
-		return map[string]string{}
+		if err := a.persistLocked(next); err != nil {
+			return nil, err
+		}
+		a.conns.pending = ""
+		a.conns.expires = time.Time{}
+		return map[string]string{}, nil
 	}
 	code := randomToken(18)
 	a.conns.pending = code
 	a.conns.expires = a.cfg.Now().Add(pairTTL)
-	return map[string]string{"code": code}
+	return map[string]string{"code": code}, nil
 }
 
 // ExchangePair — обменять действующий код на device-токен (token_urlsafe(36)),
 // сохранив его в connections.json. Неверный или просроченный код → ok=false.
-func (a *App) ExchangePair(code string) (string, bool) {
+// Ошибка записи возвращается наружу, saved и pending/expires не меняются
+// (код можно обменять повторно после устранения причины).
+func (a *App) ExchangePair(code string) (string, bool, error) {
 	a.conns.mu.Lock()
 	defer a.conns.mu.Unlock()
 	if a.conns.pending == "" || !a.conns.expires.After(a.cfg.Now()) ||
 		!hmac.Equal([]byte(a.conns.pending), []byte(code)) {
-		return "", false
+		return "", false, nil
 	}
-	a.conns.pending = ""
-	a.conns.expires = time.Time{}
 	token := randomToken(36)
 	next := make(map[string]string, len(a.conns.saved)+1)
 	for key, value := range a.conns.saved {
@@ -444,9 +448,11 @@ func (a *App) ExchangePair(code string) (string, bool) {
 	}
 	next["device"] = token
 	if err := a.persistLocked(next); err != nil {
-		return "", false
+		return "", false, err
 	}
-	return token, true
+	a.conns.pending = ""
+	a.conns.expires = time.Time{}
+	return token, true, nil
 }
 
 // Configured — какие сети публикаций настроены (publish.configured()).
@@ -563,6 +569,12 @@ func (a *App) check(ctx context.Context, rawurl string, validate validator, opts
 	}
 	ok, err := validate(data)
 	if err != nil {
+		// В Python r.json() при битом JSON бросает JSONDecodeError
+		// (RequestException) → «Нет связи»; «Неожиданный ответ» — только
+		// ошибки формы на валидном JSON.
+		if !json.Valid(data) {
+			return "Нет связи"
+		}
 		return "Неожиданный ответ"
 	}
 	if ok {

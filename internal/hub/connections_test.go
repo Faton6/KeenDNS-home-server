@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,6 +134,8 @@ func TestChecks(t *testing.T) {
 			_, _ = io.WriteString(w, "not json")
 		case strings.HasPrefix(r.URL.Path, "/wrongmodel"):
 			_, _ = io.WriteString(w, `{"models":[{"name":"other"}]}`)
+		case strings.HasPrefix(r.URL.Path, "/wrongshape"):
+			_, _ = io.WriteString(w, `{"unexpected":true}`)
 		case strings.HasPrefix(r.URL.Path, "/status500"):
 			w.WriteHeader(http.StatusInternalServerError)
 		case strings.HasSuffix(r.URL.Path, "/bot123:example/getChat"):
@@ -323,7 +326,8 @@ func TestChecks(t *testing.T) {
 	t.Run("check-statuses", func(t *testing.T) {
 		cases := []struct{ suffix, want string }{
 			{"/redirect", "HTTP 302"},
-			{"/badjson", "Неожиданный ответ"},
+			{"/badjson", "Нет связи"},
+			{"/wrongshape", "Неожиданный ответ"},
 			{"/wrongmodel", "Проверьте ответ или модель"},
 			{"/status500", "HTTP 500"},
 		}
@@ -804,6 +808,18 @@ func TestGatewaySocket(t *testing.T) {
 		if got := app.checkGateway(ctx); got != "HTTP 503" {
 			t.Errorf("HTTP 503 от URL: checkGateway = %q, ожидалось HTTP 503", got)
 		}
+		for _, status := range []int{http.StatusCreated, http.StatusFound} {
+			okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", "/elsewhere")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, gwResponse)
+			}))
+			env["HERMES_URL"] = okSrv.URL
+			if got := app.checkGateway(ctx); got != "Доступно" {
+				t.Errorf("HTTP %d с JSON от URL: checkGateway = %q, ожидалось Доступно", status, got)
+			}
+			okSrv.Close()
+		}
 		jsonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "not json")
 		}))
@@ -884,29 +900,45 @@ func TestIssueExchangePair(t *testing.T) {
 		}
 		return true
 	}
+	issueCode := func() string {
+		t.Helper()
+		result, err := app.IssuePair(false)
+		if err != nil {
+			t.Fatalf("IssuePair(false): %v", err)
+		}
+		return result["code"]
+	}
+	exchange := func(code string) (string, bool) {
+		t.Helper()
+		token, ok, err := app.ExchangePair(code)
+		if err != nil {
+			t.Fatalf("ExchangePair(%q): %v", code, err)
+		}
+		return token, ok
+	}
 
-	first := app.IssuePair(false)["code"]
+	first := issueCode()
 	if len(first) != 24 || !urlSafe(first) {
 		t.Fatalf("код привязки = %q (len=%d), ожидался token_urlsafe(18) из 24 url-safe символов", first, len(first))
 	}
-	second := app.IssuePair(false)["code"]
+	second := issueCode()
 	if second == first || len(second) != 24 {
 		t.Fatalf("повторный issue не заменил pending: first=%q second=%q", first, second)
 	}
 	if app.Paired("Bearer " + first) {
 		t.Errorf("pending-код не должен приниматься как токен")
 	}
-	if _, ok := app.ExchangePair(first); ok {
+	if _, ok := exchange(first); ok {
 		t.Errorf("старый код принят после выпуска нового")
 	}
-	token, ok := app.ExchangePair(second)
+	token, ok := exchange(second)
 	if !ok || len(token) != 48 || !urlSafe(token) {
 		t.Fatalf("ExchangePair: ok=%v token=%q (len=%d), ожидался token_urlsafe(36) из 48 символов", ok, token, len(token))
 	}
 	if !app.Paired("Bearer " + token) {
 		t.Errorf("Paired не признал выданный device-токен")
 	}
-	if _, ok := app.ExchangePair(second); ok {
+	if _, ok := exchange(second); ok {
 		t.Errorf("повторный обмен кода должен быть отклонён")
 	}
 	if paired, _ := app.DescribeConnections()["paired"].(bool); !paired {
@@ -920,8 +952,8 @@ func TestIssueExchangePair(t *testing.T) {
 		t.Errorf("device не сохранён в connections.json: %s (%v)", raw, err)
 	}
 
-	if got := app.IssuePair(true); len(got) != 0 {
-		t.Errorf("IssuePair(revoke) = %v, ожидалось {}", got)
+	if got, err := app.IssuePair(true); err != nil || len(got) != 0 {
+		t.Errorf("IssuePair(revoke) = %v, %v, ожидалось {}, nil", got, err)
 	}
 	if app.Paired("Bearer " + token) {
 		t.Errorf("токен после revoke всё ещё принимается")
@@ -930,14 +962,14 @@ func TestIssueExchangePair(t *testing.T) {
 		t.Errorf("describe paired = true после revoke")
 	}
 
-	code := app.IssuePair(false)["code"]
+	code := issueCode()
 	now = now.Add(301 * time.Second)
-	if _, ok := app.ExchangePair(code); ok {
+	if _, ok := exchange(code); ok {
 		t.Errorf("просроченный код (301 с) принят")
 	}
-	code = app.IssuePair(false)["code"]
+	code = issueCode()
 	now = now.Add(299 * time.Second)
-	if token, ok := app.ExchangePair(code); !ok || len(token) != 48 {
+	if token, ok := exchange(code); !ok || len(token) != 48 {
 		t.Errorf("код за 299 с до истечения отклонён")
 	}
 
@@ -949,5 +981,94 @@ func TestIssueExchangePair(t *testing.T) {
 	env["STUDY_AGENT_TOKEN"] = strings.Repeat("s", 31)
 	if app.Paired("Bearer " + strings.Repeat("s", 31)) {
 		t.Errorf("STUDY_AGENT_TOKEN из 31 символа принят")
+	}
+}
+
+// TestPairPersistErrors: ошибка записи connections.json возвращается наружу
+// (в Python OSError → HTTP 500), а saved/pending в памяти не меняются.
+func TestPairPersistErrors(t *testing.T) {
+	env := baseConnEnv()
+	app, dir := newConnApp(t, env, nil)
+
+	initial, err := app.IssuePair(false)
+	if err != nil {
+		t.Fatalf("IssuePair(false): %v", err)
+	}
+	oldToken, ok, err := app.ExchangePair(initial["code"])
+	if err != nil || !ok || oldToken == "" {
+		t.Fatalf("исходный ExchangePair: token=%q ok=%v err=%v", oldToken, ok, err)
+	}
+	file := filepath.Join(dir, "connections.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("чтение connections.json: %v", err)
+	}
+	pendingRes, err := app.IssuePair(false)
+	if err != nil {
+		t.Fatalf("IssuePair(false) перед поломкой: %v", err)
+	}
+	pendingCode := pendingRes["code"]
+
+	moved := dir + ".moved"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatalf("rename DATA: %v", err)
+	}
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		if err := os.Rename(moved, dir); err != nil {
+			t.Fatalf("restore DATA: %v", err)
+		}
+	}
+	t.Cleanup(restore)
+
+	// revoke: ошибка записи, device остаётся привязанным, pending не сброшен.
+	if got, err := app.IssuePair(true); err == nil {
+		t.Fatalf("IssuePair(true) при недоступном DATA = %v, nil; ожидалась ошибка", got)
+	} else if len(got) != 0 {
+		t.Errorf("IssuePair(true) при ошибке = %v, ожидалось пусто", got)
+	}
+	if !app.Paired("Bearer " + oldToken) {
+		t.Errorf("после неудачного revoke старый device-токен перестал приниматься")
+	}
+	if paired, _ := app.DescribeConnections()["paired"].(bool); !paired {
+		t.Errorf("после неудачного revoke describe paired = false")
+	}
+
+	// exchange: ошибка записи (а не «неверный код»), состояние не меняется.
+	if token, ok, err := app.ExchangePair(pendingCode); err == nil {
+		t.Fatalf("ExchangePair при недоступном DATA: token=%q ok=%v err=nil; ожидалась ошибка", token, ok)
+	} else if ok || token != "" {
+		t.Errorf("ExchangePair при ошибке: token=%q ok=%v, ожидалось \"\", false", token, ok)
+	}
+	if !app.Paired("Bearer " + oldToken) {
+		t.Errorf("после неудачного exchange старый device-токен перестал приниматься")
+	}
+	if paired, _ := app.DescribeConnections()["paired"].(bool); !paired {
+		t.Errorf("после неудачного exchange describe paired = false")
+	}
+
+	restore()
+	after, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("чтение connections.json после восстановления: %v", err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Errorf("connections.json изменился после неудачных persist:\n было %s\n стало %s", before, after)
+	}
+
+	// pending пережил неудачные revoke и exchange: повторный обмен проходит.
+	newToken, ok, err := app.ExchangePair(pendingCode)
+	if err != nil || !ok || newToken == "" || newToken == oldToken {
+		t.Fatalf("повторный ExchangePair после восстановления: token=%q ok=%v err=%v", newToken, ok, err)
+	}
+	if app.Paired("Bearer " + oldToken) {
+		t.Errorf("старый device-токен всё ещё принимается после успешного exchange")
+	}
+	if !app.Paired("Bearer " + newToken) {
+		t.Errorf("новый device-токен не принимается после успешного exchange")
 	}
 }
