@@ -139,6 +139,11 @@ async def weekbackup_action(action: str):
     return JSONResponse(data, status_code=202)
 
 
+@router.get("/network/status")
+async def network_status():
+    return (await _call("GET", "/network/status"))[0]
+
+
 @router.get("/local-ai/status")
 async def local_ai_status():
     return (await _call("GET", "/host/local-ai/status"))[0]

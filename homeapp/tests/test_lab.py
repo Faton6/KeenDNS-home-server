@@ -133,3 +133,21 @@ def test_modules_endpoints(monkeypatch):
     assert client.post("/lab/modules/orbit/explode", headers=TOKEN).status_code == 422
     assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"hours": 999}).status_code == 422
     assert client.post("/lab/modules/orbit/on", headers=TOKEN, json={"bogus": 1}).status_code == 422
+
+
+def test_network_status_proxy(monkeypatch):
+    _env(monkeypatch)
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, str(request.url)))
+        return httpx.Response(200, json={"ok": True, "gateway": {"ip": "192.168.1.1", "ok": True, "rtt_ms": 1.0},
+                                         "clients": [], "count": 0})
+
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(lab.httpx, "AsyncClient", lambda **kw: orig(transport=httpx.MockTransport(handler), **kw))
+    response = client.get("/lab/network/status", headers=TOKEN)
+    assert response.status_code == 200 and response.json()["ok"] is True
+    assert ("GET", "http://lab.invalid/network/status") in seen

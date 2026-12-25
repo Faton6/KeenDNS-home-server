@@ -522,6 +522,11 @@ def journal_tail(unit, lines=3):
     return rows[-lines:]
 
 
+def timer_next(unit):
+    code, out, _ = run(["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", unit], timeout=6)
+    return out.strip() or "—"
+
+
 def weekbackup_state():
     units = {
         "local": show(WB_LOCAL),
@@ -565,6 +570,8 @@ def weekbackup_state():
         "cloud_provider": provider or "—",
         "cloud_last_line": (cloud_log[-1] if cloud_log else "")[:200],
         "local_last_line": (local_log[-1] if local_log else "")[:200],
+        "next_local": timer_next("weekbackup-local.timer"),
+        "next_cloud": timer_next("weekbackup-cloud.timer"),
     }
 
 
@@ -575,6 +582,76 @@ def weekbackup_logs(tail):
         for line in journal_tail(unit, tail):
             rows.append(f"{unit.split('.')[0]}: {line}"[:300])
     return {"lines": rows[-tail:], "tail": tail}
+
+
+# ---------------------------------------------------------------- network
+
+net_lock = threading.Lock()
+net_prev = {"iface": "", "rx": 0, "tx": 0, "ts": 0.0}
+
+
+def ping_stat(host):
+    code, out, _ = run(["ping", "-n", "-c", "3", "-W", "1", host], timeout=8)
+    text = out or ""
+    loss = None
+    match = re.search(r"(\d+(?:\.\d+)?)% packet loss", text)
+    if match:
+        loss = float(match.group(1))
+    rtt = None
+    match = re.search(r"= [\d.]+/([\d.]+)/", text)
+    if match:
+        rtt = round(float(match.group(1)), 1)
+    return {"host": host, "ok": code == 0, "rtt_ms": rtt, "loss": loss}
+
+
+def default_route():
+    code, out, _ = run(["ip", "route", "show", "default"], timeout=5)
+    text = out or ""
+    dev = re.search(r"dev (\S+)", text)
+    gw = re.search(r"via (\d+\.\d+\.\d+\.\d+)", text)
+    return (gw.group(1) if gw else "192.168.1.1"), (dev.group(1) if dev else "")
+
+
+def network_state():
+    gateway_ip, iface = default_route()
+    gateway = ping_stat(gateway_ip)
+    internet = ping_stat("1.1.1.1")
+    started = time.time()
+    dns_code, dns_out, _ = run(["getent", "hosts", "ya.ru"], timeout=5)
+    dns_ms = round((time.time() - started) * 1000)
+    dns_ok = dns_code == 0 and bool((dns_out or "").strip())
+    neighbours_code, neighbours_out, _ = run(["ip", "neigh", "show"], timeout=5)
+    clients = []
+    for line in (neighbours_out or "").splitlines():
+        parts = line.split()
+        if not parts or "lladdr" not in parts or ":" in parts[0]:
+            continue
+        mac = parts[parts.index("lladdr") + 1] if parts.index("lladdr") + 1 < len(parts) else ""
+        clients.append({"ip": parts[0], "mac": mac, "state": parts[-1].upper(),
+                        "dev": parts[parts.index("dev") + 1] if "dev" in parts else ""})
+    clients.sort(key=lambda c: tuple(int(part) for part in c["ip"].split(".")))
+    rx_mbps = tx_mbps = 0.0
+    try:
+        with open("/proc/net/dev", encoding="utf-8") as fh:
+            for line in fh:
+                if ":" in line and line.split(":")[0].strip() == iface:
+                    fields = line.split(":")[1].split()
+                    rx, tx = int(fields[0]), int(fields[8])
+                    now = time.time()
+                    with net_lock:
+                        previous = dict(net_prev)
+                        if previous["iface"] == iface and now > previous["ts"] + 1 and rx >= previous["rx"] and tx >= previous["tx"]:
+                            delta = now - previous["ts"]
+                            rx_mbps = round((rx - previous["rx"]) * 8 / delta / 1_000_000, 2)
+                            tx_mbps = round((tx - previous["tx"]) * 8 / delta / 1_000_000, 2)
+                        net_prev.update(iface=iface, rx=rx, tx=tx, ts=now)
+                    break
+    except (OSError, IndexError, ValueError):
+        pass
+    return {"ok": True, "gateway": gateway, "internet": internet,
+            "dns": {"host": "ya.ru", "ok": dns_ok, "ms": dns_ms},
+            "iface": {"name": iface, "rx_mbps": rx_mbps, "tx_mbps": tx_mbps},
+            "clients": clients, "count": len(clients)}
 
 
 # ---------------------------------------------------------------- updates
@@ -1100,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, weekbackup_state())
         if path == "/weekbackup/logs":
             return self.reply(200, weekbackup_logs(query.get("tail", ["40"])[0]))
+        if path == "/network/status":
+            return self.reply(200, network_state())
         if path == "/updates/status":
             return self.reply(200, updates_status())
         if path == "/modules/status":
