@@ -55,8 +55,6 @@ orbit/                    # Orbit: приложение и база (systemd)
 hermes/                   # интеграция Hermes: skill study-coach, pairing (connect.py, install.sh)
 tools/homarr/             # скрипты Custom Widgets v2 и раскладки досок Homarr
 deploy/                   # systemd-юниты, compose, примеры env: homeapp/, lab-bridge/, orbit/, omniroute/
-trajectory-demo/          # демо-пример для Студии (исследовательский скетч)
-temp/                     # ранний MVP Hermes Home AI Lab (архив, не разворачивается)
 STUDIO-hub.md             # документация Контура (Immich, Hermes, Telegram, Instagram)
 STUDY.md                  # документация viblearn (курсы, напоминания, Hermes)
 STUDIO.md                 # статус интеграции Homarr и Студии (P1)
