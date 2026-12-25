@@ -26,12 +26,15 @@ type Config struct {
 	BaseURLs   map[string]string                                     // переопределения базовых URL внешних сервисов (тесты)
 }
 
-// App — приложение hub: конфиг с подставленными дефолтами, хранилище SQLite
-// и рантайм-настройки подключений (connections.json перекрывает env).
+// App — приложение hub: конфиг с подставленными дефолтами, хранилище SQLite,
+// рантайм-настройки подключений (connections.json перекрывает env) и
+// HTTP-состояние (сессии, rate-limit, health).
 type App struct {
-	cfg   Config
-	store *store
-	conns conns
+	cfg     Config
+	store   *store
+	conns   conns
+	handler http.Handler
+	srv     srvState
 }
 
 // New открывает DATA/hub.sqlite, создаёт схему и нормализует состояние после
@@ -64,6 +67,9 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a := &App{cfg: cfg, store: st}
+	a.srv.sessions = make(map[string]float64)
+	a.srv.checks = make(map[string]bool)
+	a.handler = http.HandlerFunc(a.serveHTTP)
 	if err := a.init(context.Background()); err != nil {
 		st.close()
 		return nil, err
