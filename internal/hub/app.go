@@ -20,6 +20,7 @@ type Config struct {
 	DataDir    string                                                // каталог данных (DATA): hub.sqlite, media/…
 	Web        fs.FS                                                 // встроенная статика: "web/...", "first.json", "brief.md"
 	Env        func(string) string                                   // nil → os.Getenv
+	LookupEnv  func(string) (string, bool)                           // nil → вывод из Env (непустое = задано)
 	Now        func() time.Time                                      // nil → time.Now
 	Location   *time.Location                                        // nil → Europe/Istanbul из TZ, иначе фиксированный +03:00
 	HTTPClient func(timeout time.Duration, follow bool) *http.Client // nil → httpx.Client
@@ -35,6 +36,13 @@ type App struct {
 	conns   conns
 	handler http.Handler
 	srv     srvState
+
+	// Хуки Task 11: публикация в сеть, уведомление и research-конвейер.
+	// В Task 9 равны nil: dispatch не ходит в сеть (LIVE=1 → "unknown"),
+	// generateOnce без researchFn ставит заданию статус ошибки.
+	publishFn  func(ctx context.Context, net string, data map[string]any) (string, error)
+	notifyFn   func(ctx context.Context, text string)
+	researchFn func(ctx context.Context, note string, history []string) (map[string]any, error)
 }
 
 // New открывает DATA/hub.sqlite, создаёт схему и нормализует состояние после
@@ -49,6 +57,15 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.Env == nil {
 		cfg.Env = os.Getenv
+		if cfg.LookupEnv == nil {
+			cfg.LookupEnv = os.LookupEnv
+		}
+	} else if cfg.LookupEnv == nil {
+		envFunc := cfg.Env
+		cfg.LookupEnv = func(key string) (string, bool) {
+			value := envFunc(key)
+			return value, value != ""
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -61,6 +78,10 @@ func New(cfg Config) (*App, error) {
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("hub: каталог данных %s: %w", cfg.DataDir, err)
+	}
+	// Как sources.py на импорте: DATA/media существует к моменту старта.
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "media"), 0o755); err != nil {
+		return nil, fmt.Errorf("hub: каталог медиа %s: %w", filepath.Join(cfg.DataDir, "media"), err)
 	}
 	st, err := openStore(filepath.Join(cfg.DataDir, "hub.sqlite"))
 	if err != nil {
@@ -105,6 +126,22 @@ func (a *App) env(key string) string {
 	a.conns.mu.RLock()
 	defer a.conns.mu.RUnlock()
 	return a.envLocked(key)
+}
+
+// envLookupLocked — как envLocked, но с признаком наличия переменной: в Python
+// os.getenv для отсутствующей переменной возвращает None (в context() это
+// null в JSON), а для явно пустой — "".
+func (a *App) envLookupLocked(key string) (string, bool) {
+	if fieldSet[key] {
+		if value, ok := a.conns.saved[key]; ok {
+			return value, true
+		}
+	}
+	if a.cfg.LookupEnv == nil {
+		value := a.cfg.Env(key)
+		return value, value != ""
+	}
+	return a.cfg.LookupEnv(key)
 }
 
 // now — текущее время в зоне сервиса (как jobs.now()).

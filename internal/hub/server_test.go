@@ -332,8 +332,13 @@ func TestServiceToken(t *testing.T) {
 	if rec := f.get(t, "/connections", auth); rec.Code != http.StatusForbidden {
 		t.Fatalf("GET /connections с токеном: код %d, ожидался 403", rec.Code)
 	}
-	// POST /study {op: catalog} и POST /action {action: save} с токеном проходят
-	// service_allowed (в Python — 200); маршруты добавят Task 9/10.
+	// POST /action {action: save} проходит service_allowed и исполняется → 200;
+	// POST /study {op: catalog} проходит service_allowed (маршрут — Task 10).
+	save := approveBody(exampleData(t, f), 1, 1)
+	save["action"] = "save"
+	if rec := f.post(t, "/action", save, auth); rec.Code != http.StatusOK {
+		t.Fatalf("POST /action save с токеном: код %d, тело %q", rec.Code, rec.Body.String())
+	}
 	if rec := f.post(t, "/study", map[string]any{"op": "catalog"}, auth); rec.Code == http.StatusForbidden {
 		t.Fatalf("POST /study catalog с токеном: неожиданный 403")
 	}
@@ -902,7 +907,14 @@ func TestConflictAndActiveCounts(t *testing.T) {
 		insertPost(t, f.app, "media", "review", 1, `{"ig":"`+strconv.Itoa(n)+`","files":[]}`)
 	}
 	// Как jobs.action({"action":"reject","id":1,"rev":1}) в Python-тесте.
-	execSQL(t, f.app, "update posts set state='rejected', rev=rev+1 where id=1")
+	reject := map[string]any{"action": "reject", "id": 1, "rev": 1}
+	if rec := f.post(t, "/action", reject, map[string]string{"Cookie": sid}); rec.Code != http.StatusOK {
+		t.Fatalf("POST /action reject: код %d, тело %q", rec.Code, rec.Body.String())
+	}
+	// Устаревшая ревизия approve после reject → 409 (как self.http("/action", self.req)).
+	if rec := f.post(t, "/action", approveBody(exampleData(t, f), 1, 1), map[string]string{"Cookie": sid}); rec.Code != http.StatusConflict {
+		t.Fatalf("POST /action approve устаревшей ревизии: код %d, ожидался 409", rec.Code)
+	}
 	active := f.getState(t, sid, "section=active&page=2")
 	posts, _ := active["posts"].([]any)
 	if len(posts) != 3 {

@@ -92,6 +92,27 @@ func (p *reply) json(status int, v any) error {
 	return nil
 }
 
+// sendReader — ответ с потоковым телом известной длины: Content-Type и
+// Content-Length задаются явно, для HEAD тело не пишется (как send() с
+// генератором и size в hub/server.py).
+func (p *reply) sendReader(status int, mime string, length int64, body io.Reader) {
+	if p.sent {
+		return
+	}
+	p.sent = true
+	if mime == "" {
+		mime = "application/json"
+	}
+	h := p.w.Header()
+	h.Set("Content-Type", mime)
+	h.Set("Content-Length", strconv.FormatInt(length, 10))
+	p.w.WriteHeader(status)
+	if p.head || body == nil || length <= 0 {
+		return
+	}
+	_, _ = io.CopyN(p.w, body, length)
+}
+
 // orderedObject — JSON-объект с сохранением порядка ключей (Python dict):
 // используется для /diagnose (порядок diagnose()) и /state.
 type orderedObject struct {
@@ -246,8 +267,17 @@ func (a *App) route(p *reply, r *http.Request) error {
 			return a.postAuth(p, r, path, sid, service, req)
 		}
 	}
-	// /delivery/{exp}/{mac}/{name} (проверка билета) подключается в Task 9.
-	if !service && !a.sessionValid(sid) {
+	// /delivery/{exp}/{mac}/{name}: билет проверяется до сессии (LIVE=1,
+	// exp >= now, HMAC-SHA256(name/exp)); иначе обычная проверка сессии.
+	delivery, isDelivery := parseDelivery(path)
+	if isDelivery {
+		exp, _ := strconv.ParseInt(delivery.exp, 10, 64) // ровно 10 цифр — влезает в int64
+		if a.env("LIVE") != "1" || float64(exp) < a.nowSec() ||
+			!hmac.Equal([]byte(delivery.mac), []byte(ticketString(a.env("HUB_PASSWORD"), delivery.name, delivery.exp))) {
+			p.send(http.StatusForbidden, "", nil)
+			return nil
+		}
+	} else if !service && !a.sessionValid(sid) {
 		p.send(http.StatusUnauthorized, "", nil)
 		return nil
 	}
@@ -275,7 +305,26 @@ func (a *App) route(p *reply, r *http.Request) error {
 		}
 		return p.json(http.StatusOK, state)
 	}
-	// /action, /export/{id}, /delivery/..., /media/... подключаются в Task 9.
+	if path == "/action" && method == http.MethodPost {
+		object, ok := req.(map[string]any)
+		if !ok {
+			return errBadRequest // TypeError: req["action"] у не-объекта → 400
+		}
+		if err := a.action(r.Context(), object); err != nil {
+			if errors.Is(err, errStale) {
+				p.send(http.StatusConflict, "", nil)
+				return nil
+			}
+			return err
+		}
+		return p.json(http.StatusOK, map[string]any{"ok": true})
+	}
+	if idStr, ok := exportID(path); ok {
+		return a.serveExport(p, r, idStr)
+	}
+	if isDelivery || mediaPattern.MatchString(path) {
+		return a.serveMedia(p, r, path)
+	}
 	p.send(http.StatusNotFound, "", nil)
 	return nil
 }
