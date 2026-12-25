@@ -6,9 +6,10 @@ package bridge
 // тело POST читается только при 0 < Content-Length <= 4096 (квирк Python:
 // иначе тело пустое); любая ошибка маршрута → 500 {"error":"internal error"}.
 // Task 25: /health, /disk, /services/status, /hermes/status|profiles|logs,
-// /jobs/{id}, POST /hermes/{start|stop|restart}. Маршруты /omniroute/*,
-// local-ai, weekbackup, network (Task 26–27), updates и modules (Task 28) —
-// подключаются в switch ниже.
+// /jobs/{id}, POST /hermes/{start|stop|restart}. Task 26: /omniroute/status|
+// errors|new-key, POST /omniroute/{start|stop|restart}, /omniroute/keys и
+// /omniroute/keys/{id}. Маршруты local-ai, weekbackup, network (Task 27),
+// updates и modules (Task 28) — подключаются в switch ниже.
 
 import (
 	"crypto/hmac"
@@ -48,6 +49,14 @@ type Server struct {
 
 	modulesMu sync.Mutex
 	modules   map[string]moduleEntry
+
+	// OmniRoute-адаптер (Task 26): базовый адрес, сессия и одноразовый ключ.
+	omniURL string
+	omni    omniState
+
+	newKeyMu      sync.Mutex
+	newKeyValue   any
+	newKeyExpires float64
 }
 
 // Handler возвращает HTTP-обработчик lab-bridge.
@@ -190,6 +199,20 @@ func (s *Server) serveGet(w http.ResponseWriter, r *http.Request) error {
 	// Task 27: /host/local-ai/status, /weekbackup/status, /weekbackup/logs,
 	// /network/status.
 	// Task 28: /updates/status, /modules/status.
+	case path == "/omniroute/status":
+		res, err := s.omniStatus()
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	case path == "/omniroute/errors":
+		res, err := s.omniErrors(r.URL.Query().Get("limit"))
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	case path == "/omniroute/new-key":
+		s.reply(w, http.StatusOK, s.omniNewKey())
 	case strings.HasPrefix(path, "/jobs/"):
 		j, ok := s.jobSnapshot(path[len("/jobs/"):])
 		if !ok {
@@ -247,7 +270,6 @@ func (s *Server) servePost(w http.ResponseWriter, r *http.Request) error {
 		payload = value
 	}
 	// Task 26–28 читают payload в /omniroute/keys, /updates/*, /modules/*.
-	_ = payload
 	if len(parts) == 2 && parts[0] == "hermes" &&
 		(parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
 		j, err := s.startAction(hermesUnit, parts[1])
@@ -260,6 +282,31 @@ func (s *Server) servePost(w http.ResponseWriter, r *http.Request) error {
 	// Task 26: /omniroute/{start|stop|restart}, /omniroute/keys[/{id}].
 	// Task 27: /weekbackup/{local|cloud|verify}, /wol/local-ai.
 	// Task 28: /updates/{target}[/fix], /modules/{name}/{on|off}.
+	if len(parts) == 2 && parts[0] == "omniroute" &&
+		(parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
+		j, err := s.startAction(omniUnit, parts[1])
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusAccepted, actionResponse{JobID: j.ID, State: j.State, Action: j.Action})
+		return nil
+	}
+	if path == "/omniroute/keys" {
+		status, body, err := s.omniCreateKey(payload)
+		if err != nil {
+			return err
+		}
+		s.reply(w, status, body)
+		return nil
+	}
+	if len(parts) == 3 && parts[0] == "omniroute" && parts[1] == "keys" {
+		status, body, err := s.omniDeleteKey(parts[2])
+		if err != nil {
+			return err
+		}
+		s.reply(w, status, body)
+		return nil
+	}
 	s.reply(w, http.StatusNotFound, errBody("not found"))
 	return nil
 }
