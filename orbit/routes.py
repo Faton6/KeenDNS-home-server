@@ -165,7 +165,9 @@ def feed(text, group):
 
 def flat(node):
     """Convert legacy VLESS settings.vnext (Xray < 26) to flat Xray 26 settings."""
-    settings = node.get("settings") if isinstance(node, dict) else None
+    if not isinstance(node, dict):
+        return node
+    settings = node.get("settings")
     if node.get("protocol") != "vless" or not isinstance(settings, dict) or "vnext" not in settings:
         return node
     server = settings["vnext"][0]
