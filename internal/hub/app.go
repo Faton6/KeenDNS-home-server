@@ -26,15 +26,17 @@ type Config struct {
 	BaseURLs   map[string]string                                     // переопределения базовых URL внешних сервисов (тесты)
 }
 
-// App — приложение hub: конфиг с подставленными дефолтами и хранилище SQLite.
+// App — приложение hub: конфиг с подставленными дефолтами, хранилище SQLite
+// и рантайм-настройки подключений (connections.json перекрывает env).
 type App struct {
 	cfg   Config
 	store *store
+	conns conns
 }
 
 // New открывает DATA/hub.sqlite, создаёт схему и нормализует состояние после
-// перезапуска, затем сеет первый пост из first.json. Загрузка connections.json
-// подключается вместе с connections.go (Task 7).
+// перезапуска, затем сеет первый пост из first.json и загружает сохранённые
+// настройки подключений из DATA/connections.json (если файл есть).
 func New(cfg Config) (*App, error) {
 	if cfg.DataDir == "" {
 		return nil, errors.New("hub: Config.DataDir не задан")
@@ -66,6 +68,10 @@ func New(cfg Config) (*App, error) {
 		st.close()
 		return nil, err
 	}
+	if err := a.loadConnections(); err != nil {
+		st.close()
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -86,7 +92,14 @@ func defaultLocation(tz string) *time.Location {
 	return time.FixedZone("UTC+03:00", 3*60*60)
 }
 
-func (a *App) env(key string) string { return a.cfg.Env(key) }
+// env возвращает действующее значение настройки: сохранённое в
+// DATA/connections.json значение поля перекрывает cfg.Env (как load() в
+// Python, копирующий saved в os.environ).
+func (a *App) env(key string) string {
+	a.conns.mu.RLock()
+	defer a.conns.mu.RUnlock()
+	return a.envLocked(key)
+}
 
 // now — текущее время в зоне сервиса (как jobs.now()).
 func (a *App) now() time.Time { return a.cfg.Now().In(a.cfg.Location) }
