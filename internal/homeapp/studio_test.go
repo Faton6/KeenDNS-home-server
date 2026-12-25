@@ -322,7 +322,7 @@ func TestAccess(t *testing.T) {
 	if r := f.get("/health", "-"); r.status != 200 || r.body != `{"ok":true}` {
 		t.Fatalf("GET /health = %d %s", r.status, r.body)
 	}
-	for _, path := range []string{"/studio/state", "/studio/ideas"} {
+	for _, path := range []string{"/studio/state", "/studio/ideas", "/studio/courses"} {
 		if r := f.get(path, "-"); r.status != 401 || r.detail(t) != "unauthorized" {
 			t.Fatalf("guest GET %s = %d %s", path, r.status, r.body)
 		}
@@ -1092,7 +1092,7 @@ func (f *apiFixture) supportsLearning(t *testing.T) bool {
 const (
 	skipHubAction   = "hub /action отсутствует в базе ветки (Task 9 трека hub не влит) — тест включится после слияния"
 	skipHubStudy    = "hub /study отсутствует в базе ветки (Task 10 трека hub не влит) — тест включится после слияния"
-	skipHubLearning = "/studio/courses появится в Task 15"
+	skipHubLearning = "GET /studio/courses вернул 404 — learning-маршруты отсутствуют"
 )
 
 func TestRealHubEditsTransitionsAndQueue(t *testing.T) {

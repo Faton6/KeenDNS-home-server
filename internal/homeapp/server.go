@@ -21,8 +21,8 @@ type api struct {
 	cfg Config
 }
 
-// NewAPI собирает HTTP-обработчик `homeapp api`. T15 добавляет
-// /studio/courses*, /calendar/*, /lab/catalog*; T16 — остальные /lab/*.
+// NewAPI собирает HTTP-обработчик `homeapp api`. T15: /studio/courses*,
+// /calendar/*, /lab/catalog*; T16 — остальные /lab/*.
 func NewAPI(cfg Config) (http.Handler, error) {
 	a := &api{cfg: cfg}
 	mux := http.NewServeMux()
@@ -36,6 +36,15 @@ func NewAPI(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /studio/ideas", a.route(false, a.inbox))
 	mux.HandleFunc("POST /studio/ideas", a.route(true, a.remember))
 	mux.HandleFunc("POST /studio/ideas/{idea_id}/archive", a.route(true, a.archive))
+	mux.HandleFunc("GET /studio/courses", a.route(false, a.courses))
+	mux.HandleFunc("GET /studio/courses/{cid}/lessons/{idx}", a.route(false, a.lesson))
+	mux.HandleFunc("GET /studio/courses/{cid}/lessons/{idx}/quiz", a.route(false, a.quiz))
+	mux.HandleFunc("POST /studio/courses/{cid}/lessons/{idx}/answer", a.route(true, a.answer))
+	mux.HandleFunc("GET /calendar/{token}", a.calendar)
+	mux.HandleFunc("GET /lab/catalog", a.route(false, a.catalogState))
+	mux.HandleFunc("POST /lab/catalog/plan", a.route(true, a.catalogPlan))
+	mux.HandleFunc("POST /lab/catalog/install", a.route(true, a.catalogInstall))
+	mux.HandleFunc("POST /lab/catalog/domain", a.route(true, a.catalogDomain))
 	return jsonErrors{mux}, nil
 }
 
@@ -43,6 +52,12 @@ func NewAPI(cfg Config) (http.Handler, error) {
 type httpErr struct {
 	status int
 	detail string
+	// detailValue — нестроковый detail HTTPException: {"detail": <значение>}.
+	detailValue    any
+	hasDetailValue bool
+	// forceJSON — FastAPI HTTPException с пустым detail шлёт {"detail": ""},
+	// а не текст "Internal Server Error" (это только для internalErr).
+	forceJSON bool
 }
 
 func fail(status int, detail string) *httpErr {
@@ -64,7 +79,11 @@ func invalidRequest() *httpErr {
 }
 
 func writeHTTPErr(w http.ResponseWriter, e *httpErr) {
-	if e.status >= http.StatusInternalServerError && e.detail == "" {
+	if e.hasDetailValue {
+		jsonx.Write(w, e.status, "", map[string]any{"detail": e.detailValue})
+		return
+	}
+	if !e.forceJSON && e.status >= http.StatusInternalServerError && e.detail == "" {
 		http.Error(w, "Internal Server Error", e.status)
 		return
 	}
