@@ -48,6 +48,30 @@ def test_lab_action_validation(monkeypatch):
     assert client.get("/lab/jobs/zzz", headers=TOKEN).status_code == 422
 
 
+def test_orbit_user_with_catalog_reference(monkeypatch):
+    import json
+    import httpx
+
+    _env(monkeypatch)
+    monkeypatch.setenv("ORBIT_URL", "http://orbit.invalid")
+    ref = "ab" * 16
+    seen = []
+
+    def handler(request):
+        assert str(request.url) == "http://orbit.invalid/api"
+        assert request.headers["X-Orbit"] == "1"
+        seen.append(json.loads(request.content))
+        return httpx.Response(200 if len(seen) == 1 else 409, json={"ok": len(seen) == 1})
+
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(lab.httpx, "AsyncClient", lambda **kw: orig(transport=httpx.MockTransport(handler), **kw))
+    payload = {"name": "Alias", "trusted_ref": ref}
+    assert client.post("/lab/orbit/users", json=payload).status_code == 401
+    assert client.post("/lab/orbit/users", headers=TOKEN, json=payload).status_code == 200
+    assert seen == [{"action": "user", "data": "", **payload}]
+    assert client.post("/lab/orbit/users", headers=TOKEN, json=payload).status_code == 409
+
+
 def test_lab_job_id_validation(monkeypatch):
     _env(monkeypatch)
     assert client.get("/lab/jobs/abc", headers=TOKEN).status_code == 422

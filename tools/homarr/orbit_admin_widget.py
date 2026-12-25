@@ -1,5 +1,7 @@
 """Orbit · full management widget (native Homarr Custom Widget v2, no iframe)."""
 
+from orbit_widget import ISSUE_FORM, ISSUE_REQUEST, REFRESH_REQUEST
+
 
 def act(path, fields, confirm, invalidate="state", **fixed):
     return {
@@ -15,7 +17,8 @@ def act(path, fields, confirm, invalidate="state", **fixed):
 
 REQUESTS = {
     "state": {"path": "/lab/orbit/state", "permission": "full", "cacheSeconds": 0},
-    "userAdd": act("/lab/orbit/users", "name endpoint", "Выпустить подписку для нового пользователя?"),
+    "userAdd": ISSUE_REQUEST,
+    "catalogRefresh": REFRESH_REQUEST,
     "userRotate": act("/lab/orbit/users/{param:uid}/rotate", "", "Выпустить новый токен? Старая ссылка перестанет обновляться."),
     "userRemove": act("/lab/orbit/users/{param:uid}/remove", "", "Удалить пользователя и его расход?"),
     "userEndpoint": act("/lab/orbit/users/{param:uid}/endpoint", "trusted_ref", "Заменить доверенный выход для выбранного пользователя?"),
@@ -30,7 +33,7 @@ REQUESTS = {
 
 TEMPLATE = """
 <Stack gap={4} p={6} h="100%">
-  <Group justify="space-between" gap={4} wrap="nowrap">
+  <Group justify="space-between" gap={4}>
     <Text fw={700} size="sm">Orbit · Управление</Text>
     <SegmentedControl bind="area" size="xs" defaultValue="users" data={[{value:"users",label:"Подписки"},{value:"providers",label:"Провайдеры"},{value:"rules",label:"Маршруты"},{value:"usage",label:"Расход"}]} />
     <RefreshButton size="xs" />
@@ -75,21 +78,27 @@ TEMPLATE = """
         <ActionButton requestId="usageSave" size="xs" params={{uid: inputs.uUid ?? 0, pid: inputs.uPid ?? 0, amount: inputs.uAmt ?? 0}}>Сохранить расход</ActionButton>
       </Group>
     </Stack> : <Stack gap={4}>
-      {(data.state.users ?? []).map(u => <Group key={u.id} gap={4} wrap="nowrap">
+      <Paper withBorder radius="md" p="sm">__ISSUE_FORM__</Paper>
+      <Text fw={600} size="sm">Подписки · {(data.state.users ?? []).length}</Text>
+      {(data.state.users ?? []).map(u => <Group key={u.id} gap={6}>
         <Text size="xs" fw={600}>#{u.id} {u.name}</Text>
-        <Text size="xs" truncate style={{flex:1}}>{u.link}</Text>
+        <Text size="xs" c="dimmed">{u.trusted_name ?? u.host}</Text>
+        <Text size="xs" style={{flex:"1 1 190px",overflowWrap:"anywhere"}}>{u.link}</Text>
+        <CopyButton value={u.link} />
         <ActionButton requestId="userRotate" size="xs" variant="subtle" params={{uid: u.id}}>↻</ActionButton>
         <ActionButton requestId="userRemove" size="xs" variant="subtle" params={{uid: u.id}}>✕</ActionButton>
       </Group>)}
-      <Group gap={4} wrap="nowrap">
-        <TextInput bind="uname" size="xs" style={{flex:1}} placeholder="Имя из VLESS Manager" />
-        <ActionButton requestId="userAdd" size="xs" params={{name: inputs.uname ?? "", endpoint: ""}} errorMessage="Проверьте имя и доступность профиля">Выпустить</ActionButton>
-      </Group>
-      <Group gap={4} wrap="nowrap">
-        <Select bind="newRef" size="xs" style={{flex:1}} placeholder="Доступный профиль VPN" data={(data.state.trusted?.accounts ?? []).filter(a => !a.uid).map(a => ({value: a.ref, label: a.name}))} />
-        {(data.state.users ?? []).map(u => <ActionButton key={u.id} requestId="userEndpoint" size="xs" variant="subtle" params={{uid: u.id, trusted_ref: inputs.newRef ?? ""}}>{u.name}</ActionButton>)}
-      </Group>
+      {(data.state.users ?? []).length && (data.state.trusted?.accounts ?? []).some(a=>!a.uid) ? <Paper withBorder radius="md" p="sm">
+        <Stack gap={6}>
+          <Text size="sm" fw={600}>Заменить профиль существующей подписки</Text>
+          <Select bind="newRef" searchable size="xs" placeholder="Новый профиль VPN"
+            data={data.state.trusted.accounts.filter(a=>!a.uid).map(a=>({value:a.ref,label:a.name}))} />
+          {data.state.trusted.accounts.some(a=>!a.uid && a.ref===inputs.newRef) ? <Group gap={4}>
+            {(data.state.users ?? []).map(u => <ActionButton key={u.id} requestId="userEndpoint" size="xs" variant="light" params={{uid:u.id,trusted_ref:inputs.newRef}}>Заменить для {u.name}</ActionButton>)}
+          </Group> : null}
+        </Stack>
+      </Paper> : null}
     </Stack>}
   </Stack></ScrollArea>}
 </Stack>
-"""
+""".replace("__ISSUE_FORM__", ISSUE_FORM.replace("__ISSUE_ACTION__", "userAdd"))

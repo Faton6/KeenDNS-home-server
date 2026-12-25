@@ -47,6 +47,27 @@ class CatalogTests(unittest.TestCase):
     def post(self, **kw):
         return self.client.post("/api", headers={"X-Orbit":"1"}, json={"action":"user", **kw})
 
+    def test_dashboard_alias_and_free_profiles(self):
+        second = dict(account(), name="Second")
+        self.assertTrue(self.publish([self.user, second], 1))
+
+        def free():
+            return {a["ref"] for a in self.client.get("/api").json()["trusted"]["accounts"] if not a["uid"]}
+
+        ref = self.user["ref"]
+        self.assertEqual(free(), {ref, second["ref"]})
+        self.assertEqual(self.post(name="Другой логин", trusted_ref=ref, data="").status_code, 200)
+        state = self.client.get("/api").json()
+        user, = state["users"]
+        self.assertEqual((user["name"], user["trusted_name"]), ("Другой логин", "Test"))
+        self.assertEqual(free(), {second["ref"]})
+        self.assertEqual(self.post(name="Другой логин", trusted_ref=second["ref"]).status_code, 400)
+        self.assertEqual(self.post(name="Duplicate", trusted_ref=ref).status_code, 409)
+        self.assertEqual(self.post(name="Unknown", trusted_ref=uuid4().hex).status_code, 404)
+        self.assertEqual(self.post(name="Другой логин", uid=user["id"], trusted_ref=second["ref"]).status_code, 200)
+        self.assertEqual(free(), {ref})
+        self.assertEqual(self.client.get("/api").json()["users"][0]["link"], user["link"])
+
     def test_issue_rotation_and_removal(self):
         self.assertEqual(self.post(trusted_ref=self.user["ref"]).status_code, 200)
         self.assertEqual(self.post(name="Alias", trusted_ref=self.user["ref"]).status_code, 409)

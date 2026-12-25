@@ -66,10 +66,19 @@ function user(id=0){
 function share(id){
  const u=state.users.find(x=>x.id===id)
  openForm('Подписка · '+esc(u.name),`
- <img src="/api/qr/${id}" alt="QR подписки"><input readonly value="${esc(u.link)}" onclick="this.select()">
+ <img src="/api/qr/${id}" alt="QR подписки"><input id="subscription-url" readonly value="${esc(u.link)}" onclick="this.select()">
  <p>${state.base.startsWith('http://127.')?'Локальная ссылка работает только на этом ПК. Для Android нужен публичный адрес HTTPS.':'Ссылка даёт доступ к ключам подключения.'}</p>
  <button type="button" id="copy">Скопировать</button> <a href="/sub/${u.link.split('/').pop()}" download="orbit.json">Скачать JSON</a>`)
- $('copy').onclick=async()=>{await navigator.clipboard.writeText(u.link);$('copy').textContent='Скопировано'}
+ $('copy').onclick=async()=>{
+   const field=$('subscription-url')
+   try {await navigator.clipboard.writeText(u.link)}
+   catch {
+     field.focus();field.select()
+     try {if(!document.execCommand('copy'))throw Error()}
+     catch {$('copy').textContent='Нажмите Ctrl+C';return}
+   }
+   $('copy').textContent='Скопировано'
+ }
 }
 function provider(id=0){
  const p=state.providers.find(x=>x.id===id)

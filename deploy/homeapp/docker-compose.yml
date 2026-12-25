@@ -2,6 +2,7 @@ services:
   homarr:
     image: ghcr.io/homarr-labs/homarr:latest
     container_name: homarr
+    entrypoint: ["/bin/sh", "-c", "node /opt/homeapp/clipboard.cjs || echo 'Clipboard fallback skipped'; exec /app/entrypoint.sh sh run.sh"]
     restart: unless-stopped
     ports:
       - "192.168.1.100:7575:7575"
@@ -9,6 +10,7 @@ services:
       - /etc/homeapp/homarr.env
     volumes:
       - ./appdata:/appdata
+      - ./clipboard.cjs:/opt/homeapp/clipboard.cjs:ro
     networks:
       - homeapp
     logging:
