@@ -11,8 +11,14 @@ services:
     volumes:
       - ./appdata:/appdata
       - ./clipboard.cjs:/opt/homeapp/clipboard.cjs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - homeapp
+    environment:
+      DOCKER_ENDPOINTS: >-
+        [{"id":"local","name":"Local Docker","kind":"docker",
+          "transport":{"type":"socket","path":"/var/run/docker.sock"},
+          "capabilities":["inventory","logs","lifecycle","remove"]}]
     logging:
       driver: json-file
       options:
