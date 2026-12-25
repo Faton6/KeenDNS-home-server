@@ -62,7 +62,7 @@ async function change(data) {
   dirty = false
   try {
     await refresh(data.action === 'rules'
-      ? 'Маршруты сохранены. Обновите подписку и переподключитесь в Happ.'
+      ? 'Маршруты сохранены. Обновите подписку и переподключитесь в OneXray.'
       : 'Изменения сохранены')
   } catch {
     notice('Изменения сохранены. Нажмите «Обновить», чтобы загрузить данные.', true)
@@ -134,8 +134,7 @@ function routes() {
     <div class="surface stack"><label>Дополнительные сайты и сети
     <textarea id="domains" placeholder="example.org, *.example.net, 192.0.2.0/24">${esc(state.domains.join('\n'))}</textarea></label>
     <small>Вставьте URL, домены, IPv4 или IPv6 через пробел, запятую или с новой строки. Эти правила действуют независимо от переключателей.</small>
-    <details><summary>Предпросмотр маршрутов</summary><div id="preview"></div></details>
-    <label class="switch">Плоский формат VLESS для новых ядер Xray<input id="modern" type="checkbox" ${state.modern?'checked':''}></label></div>
+    <details><summary>Предпросмотр маршрутов</summary><div id="preview"></div></details></div>
     <div class="row bar"><small id="summary"></small><button class="primary push" data-act="save">Сохранить маршруты</button></div>`
   const expand = el('expand')
   const extraCards = view.querySelectorAll('[data-extra]')
@@ -159,7 +158,7 @@ function draft() {
     networks[key] = split(card.querySelector('textarea').value)
     if (card.querySelector('.shared:checked')) networks[key].push('geoip:'+state.shared[key])
   }
-  return {action:'rules', services, networks, domains:split(el('domains').value),modern:el('modern').checked}
+  return {action:'rules', services, networks, domains:split(el('domains').value)}
 }
 
 function preview() {

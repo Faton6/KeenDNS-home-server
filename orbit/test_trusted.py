@@ -78,7 +78,10 @@ class CatalogTests(unittest.TestCase):
         profiles = self.client.get(url).json()
         def node(profile):
             return next(o for o in profile["outbounds"] if o["protocol"] == "vless")
+        self.assertEqual([p["remarks"] for p in profiles], ["Домашний", "Мобильный"])
         self.assertEqual([node(p)["streamSettings"]["security"] for p in profiles], ["tls","reality"])
+        self.assertIn("address", node(profiles[0])["settings"])
+        self.assertNotIn("vnext", node(profiles[0])["settings"])
         self.assertTrue(self.publish([dict(self.user,home=account()["home"])], 1))
         self.assertNotEqual(profiles[0], self.client.get(url).json()[0])
         self.assertTrue(self.publish([], 2))
@@ -114,4 +117,4 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(out["via-0-0"]["streamSettings"]["security"], "reality")
         self.assertEqual(out["via-1-0"]["streamSettings"]["security"], "tls")
         self.assertEqual(out["via-1-0"]["streamSettings"]["sockopt"]["dialerProxy"], "entry-via-1-0")
-        self.assertIn(out["via-1-0"]["settings"]["vnext"][0]["users"][0]["id"], self.user["home"])
+        self.assertIn(out["via-1-0"]["settings"]["id"], self.user["home"])

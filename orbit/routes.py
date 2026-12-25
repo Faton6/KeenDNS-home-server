@@ -15,8 +15,10 @@ SERVICES = {
     "reddit": "Reddit", "facebook": "Facebook",
 }
 
-SHARED = {"youtube": "google", "instagram": "facebook", "whatsapp": "facebook", "facebook": "facebook"}
-DEDICATED = {"twitter": "twitter", "netflix": "netflix"}
+# Встроенный v2fly geoip.dat в OneXray содержит только коды стран; групп
+# google/facebook/twitter/netflix в нём нет, поэтому geoip-правила не выдаём.
+SHARED = {}
+DEDICATED = {}
 # https://core.telegram.org/resources/cidr.txt — some clients have no geoip:telegram.
 SERVICE_CIDRS = {
     "telegram": [
@@ -126,7 +128,8 @@ def vless(link):
     if network=="grpc":
         stream["grpcSettings"]={"serviceName":opts.get("serviceName",""),"multiMode":opts.get("mode")=="multi"}
     user={"id":str(uuid.UUID(url.username or "")),"encryption":"none","flow":flow}
-    return {"protocol":"vless","settings":{"vnext":[{"address":host,"port":url.port,"users":[user]}]},
+    # Xray-core 26 удалил VLESS settings.vnext; OneXray использует плоский формат.
+    return {"protocol":"vless","settings":{"address":host,"port":url.port,**user},
             "streamSettings":stream}
 
 def feed(text, group):
@@ -160,6 +163,15 @@ def feed(text, group):
         raise ValueError("Проверьте группу и наличие поддерживаемых VLESS-ссылок")
     return nodes,skipped
 
+def flat(node):
+    """Convert legacy VLESS settings.vnext (Xray < 26) to flat Xray 26 settings."""
+    settings = node.get("settings") if isinstance(node, dict) else None
+    if node.get("protocol") != "vless" or not isinstance(settings, dict) or "vnext" not in settings:
+        return node
+    server = settings["vnext"][0]
+    auth = (server.get("users") or [{}])[0]
+    return {**node, "settings": {**{k: v for k, v in server.items() if k != "users"}, **auth}}
+
 def eligible(providers, usage, count, user, mode):
     def priority(p):
         return (mode=="lte" and p["limit_gb"]>0,p["priority"],p["id"])
@@ -174,6 +186,8 @@ def eligible(providers, usage, count, user, mode):
             yield p["id"],pool
 
 def build(exit_node, pools, services, domains, mobile, networks=None, ws_exit=None):
+    exit_node = flat(exit_node)
+    ws_exit = flat(ws_exit) if ws_exit else ws_exit
     direct={"tag":"direct","protocol":"freedom"}
     out=[direct]
     rules=[]
@@ -184,7 +198,8 @@ def build(exit_node, pools, services, domains, mobile, networks=None, ws_exit=No
     for index,(pid,nodes) in enumerate(tiers):
         prefix=f"via-{pid}-"
         tags.append(prefix)
-        for i,node in enumerate(nodes):
+        for i,raw_node in enumerate(nodes):
+            node = flat(raw_node)
             # LTE WebSocket relays have a separate tested end-to-end TLS path.
             through_ws = node and node["streamSettings"]["network"] == "ws"
             route = deepcopy(ws_exit if through_ws and ws_exit else exit_node)
@@ -207,7 +222,7 @@ def build(exit_node, pools, services, domains, mobile, networks=None, ws_exit=No
     if ips:
         rules.append({"type":"field","ip":ips,"balancerTag":tags[0]})
     rules.append({"type":"field","network":"tcp,udp","outboundTag":"direct"})
-    return {"remarks":"Мобильный · only Mobile" if mobile else "Домашний",
+    return {"remarks":"Мобильный" if mobile else "Домашний",
             "log":{"loglevel":"warning"},
             "inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","tag":"local",
                          "settings":{"udp":True},"sniffing":{"enabled":True,"destOverride":["http","tls","quic"],"routeOnly":True}}],

@@ -143,4 +143,4 @@ def link_user(c, uid, name, ref, data):
 
 
 def address(node):
-    return node["settings"]["vnext"][0]["address"]
+    return node["settings"]["address"]

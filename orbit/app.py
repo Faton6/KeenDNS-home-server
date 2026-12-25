@@ -50,7 +50,7 @@ def init():
             pid INTEGER REFERENCES providers ON DELETE CASCADE, amount REAL, PRIMARY KEY(uid,pid));
         CREATE TABLE IF NOT EXISTS service_networks(service TEXT PRIMARY KEY, entries TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, services TEXT, domains TEXT, modern INTEGER);
-        INSERT OR IGNORE INTO config VALUES(1,'["telegram","instagram","youtube"]','[]',0);
+        INSERT OR IGNORE INTO config VALUES(1,'["telegram","instagram","youtube"]','[]',1);
         """)
 
 def download(url):
@@ -174,7 +174,7 @@ def dashboard():
     return dict(networks=networks, shared=SHARED, dedicated=DEDICATED, cidrs=SERVICE_CIDRS,
                 targets={"sites":sites, "ips":ips}, base=BASE, services=SERVICES,
                 enabled=json.loads(cfg["services"]),domains=json.loads(cfg["domains"]),
-                modern=bool(cfg["modern"]),
+                modern=True,
                 trusted=catalog, users=[user_info(u) for u in users],
                 providers=[dict(id=p["id"],name=p["name"],priority=p["priority"],cap=p["limit_gb"],
                                 auto=bool(p["source"]),failed=p["failed"],checked=p["checked"],skipped=p["skipped"],
@@ -257,8 +257,8 @@ def change(x:Change):
                                   (key, json.dumps(normalized)))
                 except ValueError as exc:
                     raise HTTPException(400, str(exc)) from None
-                c.execute("UPDATE config SET services=?,domains=?,modern=?",
-                          (json.dumps(list(dict.fromkeys(x.services))),json.dumps(domains),x.modern))
+                c.execute("UPDATE config SET services=?,domains=?,modern=1",
+                          (json.dumps(list(dict.fromkeys(x.services))),json.dumps(domains)))
             elif action=="remove-user":
                 c.execute("DELETE FROM users WHERE id=?",(x.uid,))
             elif action=="remove-provider":
@@ -290,12 +290,6 @@ def profiles(token:str):
         conf = build(exits[mode], pools, json.loads(cfg["services"]), json.loads(cfg["domains"]),
                      mobile=mode=="lte", networks=networks,
                      ws_exit=exits["home"] if link and mode=="lte" else None)
-        if cfg["modern"]:
-            for o in conf["outbounds"]:
-                if o["protocol"]=="vless":
-                    server=o["settings"]["vnext"][0]
-                    auth=server.pop("users")[0]
-                    o["settings"]={**server,**auth}
         result.append(conf)
     return Response(json.dumps(result,ensure_ascii=False),media_type="application/json",
                     headers={"profile-title":"Orbit","profile-update-interval":"1"})

@@ -94,11 +94,11 @@ function meter(uid,pid){
 }
 function rules(){
  post({action:'rules',services:[...document.querySelectorAll('[data-service]:checked')].map(e=>e.value),
- domains:$('domains').value.split(/[\s,]+/),modern:$('modern').checked}).catch(e=>toast(e.message))
+ domains:$('domains').value.split(/[\s,]+/)}).catch(e=>toast(e.message))
 }
 function render(n){
  tab=n
- const {users,providers,enabled,domains,services,modern}=state
+ const {users,providers,enabled,domains,services}=state
  $('nav').innerHTML=pages.map((s,i)=>`<button class="${i===n?'active':''}" onclick="render(${i})">${s}</button>`).join('')
  const add=n===1?'<button class="primary push" onclick="user()">Добавить пользователя</button>':n===2?'<button class="primary push" onclick="provider()">Добавить провайдера</button>':''
  let html=`<div class="row top"><h1>${pages[n]}</h1>${add}</div>`
@@ -112,7 +112,7 @@ function render(n){
  if(n===0){
  html+=`<div class="flow"><div><small>Через VPN</small><b>${enabled.map(k=>services[k]).join(', ')||'Нет сервисов'}${domains.length?' + '+domains.length:''}</b></div><span class="arrow">→</span><div><small>Напрямую или через посредника</small><b>Доверенный VPN</b></div><button class="push mini" style="color:#17233b" onclick="render(3)">Настроить</button></div>
  <div class="grid">${[['Пользователи',users.length],['Домашние узлы',providers.reduce((a,p)=>a+p.counts.home,0)],['Мобильные узлы',providers.reduce((a,p)=>a+p.counts.lte,0)]].map(([label,v])=>`<div class="panel"><small>${label}</small><b class="stats">${v}</b></div>`).join('')}</div>
- ${!users.length?`<div class="panel empty"><h2>Подключите первого пользователя</h2><p>Выберите профиль доверенного сервера. Orbit создаст подписку Happ с двумя профилями.</p><button class="primary" onclick="user()">Добавить пользователя</button> <button onclick="provider()">Добавить провайдера</button></div>`:''}
+ ${!users.length?`<div class="panel empty"><h2>Подключите первого пользователя</h2><p>Выберите профиль доверенного сервера. Orbit создаст подписку с двумя профилями.</p><button class="primary" onclick="user()">Добавить пользователя</button> <button onclick="provider()">Добавить провайдера</button></div>`:''}
  ${sources?'<h2>Источники подключений</h2>'+sources:''}`
  }
  if(n===1)html+=users.map(u=>`<div class="item"><div><b>${esc(u.name)}</b><small>${esc(u.host)}</small></div><div class="row push"><button class="mini primary" onclick="share(${u.id})">Ссылка и QR</button>
@@ -123,8 +123,7 @@ function render(n){
  if(n===3)html+=`<div class="panel"><h2>Сервисы через VPN</h2><p>Остальной трафик идёт напрямую. При недоступности всех цепочек выбранные сервисы также переходят на прямое соединение.</p>
  <div class="grid">${Object.entries(services).map(([k,v])=>`<label class="toggle">${v}<input type="checkbox" data-service value="${k}" ${enabled.includes(k)?'checked':''}></label>`).join('')}</div>
  <label>Домены, IP и подсети CIDR<textarea id="domains" placeholder="example.org, 192.0.2.0/24">${esc(domains.join('\n'))}</textarea></label>
- <label class="toggle">Новый формат Xray с плоскими настройками VLESS<input type="checkbox" id="modern" ${modern?'checked':''}></label>
- <p>Оставьте выключенным для версий Happ с форматом vnext. Изменения вступят в силу после обновления подписки и переподключения.</p>
+ <p>Формат Xray плоский (OneXray и современные ядра). Изменения вступят в силу после обновления подписки и переподключения.</p>
  <button class="primary" onclick="rules()">Сохранить</button></div>`
  if(n===4){
  html+='<p>Введите накопленный расход по каждому пользователю вручную. После достижения доли провайдер исключается из следующей мобильной конфигурации.</p>'

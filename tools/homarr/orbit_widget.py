@@ -78,7 +78,7 @@ TEMPLATE = """<Stack gap="sm" p="sm" h="100%">
         <Stack gap="xs">
           <Text fw={700}>Маршруты</Text>
           <Group gap={4}>{(data.state.enabled ?? []).map(s => <Badge key={s} size="sm" variant="light" color="green">{s}</Badge>)}</Group>
-          <Text size="xs" c="dimmed">режим {data.state.modern ? "modern Xray" : "vnext"} · доменов {(data.state.domains ?? []).length}</Text>
+          <Text size="xs" c="dimmed">OneXray / flat Xray · доменов {(data.state.domains ?? []).length}</Text>
         </Stack>
       </Paper>
       <Stack gap="xs">

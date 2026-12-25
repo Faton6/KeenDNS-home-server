@@ -27,7 +27,7 @@ REQUESTS = {
     "providerRefresh": act("/lab/orbit/providers/{param:pid}/refresh", "", "Обновить узлы провайдера из источника?"),
     "providerReset": act("/lab/orbit/providers/{param:pid}/reset", "", "Сбросить расход провайдера?"),
     "providerRemove": act("/lab/orbit/providers/{param:pid}/remove", "", "Удалить провайдера?"),
-    "rulesSave": act("/lab/orbit/rules", "services domains modern", "Сохранить маршруты и режим Xray?"),
+    "rulesSave": act("/lab/orbit/rules", "services domains", "Сохранить маршруты?"),
     "usageSave": act("/lab/orbit/usage", "uid pid amount", "Записать значение расхода?"),
 }
 
@@ -63,8 +63,7 @@ TEMPLATE = """
       <Text size="xs" c="dimmed">Сервисы: telegram, instagram, youtube, discord, openai (через запятую)</Text>
       <Textarea bind="rdom" size="xs" defaultValue={(data.state.domains ?? []).join(", ")} placeholder="свои домены через запятую" autosize minRows={1} maxRows={2} />
       <Group gap={4} wrap="nowrap">
-        <Select bind="rmodern" size="xs" w={150} defaultValue={data.state.modern ? "1" : "0"} data={[{value:"0",label:"vnext"},{value:"1",label:"modern Xray"}]} />
-        <ActionButton requestId="rulesSave" size="xs" params={{services: inputs.rsvc ?? "", domains: inputs.rdom ?? "", modern: inputs.rmodern ?? "0"}}>Сохранить</ActionButton>
+        <ActionButton requestId="rulesSave" size="xs" params={{services: inputs.rsvc ?? "", domains: inputs.rdom ?? ""}}>Сохранить</ActionButton>
       </Group>
     </Stack> : inputs.area === "usage" ? <Stack gap={4}>
       {(data.state.providers ?? []).map(p => <Group key={p.id} gap={6} wrap="nowrap">
