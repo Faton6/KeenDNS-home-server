@@ -1,0 +1,302 @@
+package homeapp
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Faton6/home-lab/internal/jsonx"
+)
+
+// api — приложение `homeapp api` (main.py): /health, /studio/* и /studio/ideas*.
+type api struct {
+	cfg Config
+}
+
+// NewAPI собирает HTTP-обработчик `homeapp api`. T15 добавляет
+// /studio/courses*, /calendar/*, /lab/catalog*; T16 — остальные /lab/*.
+func NewAPI(cfg Config) (http.Handler, error) {
+	a := &api{cfg: cfg}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("GET /studio/state", a.route(false, a.studioState))
+	mux.HandleFunc("POST /studio/posts/{post_id}/action", a.route(true, a.transition))
+	mux.HandleFunc("POST /studio/posts/{post_id}/save", a.route(true, a.save))
+	mux.HandleFunc("POST /studio/generate", a.route(true, a.generate))
+	mux.HandleFunc("POST /studio/retry", a.route(true, a.retry))
+	mux.HandleFunc("POST /studio/slot", a.route(true, a.slot))
+	mux.HandleFunc("GET /studio/ideas", a.route(false, a.inbox))
+	mux.HandleFunc("POST /studio/ideas", a.route(true, a.remember))
+	mux.HandleFunc("POST /studio/ideas/{idea_id}/archive", a.route(true, a.archive))
+	return jsonErrors{mux}, nil
+}
+
+// httpErr — HTTPException FastAPI: ответ {"detail": "<строка>"}.
+type httpErr struct {
+	status int
+	detail string
+}
+
+func fail(status int, detail string) *httpErr {
+	return &httpErr{status: status, detail: detail}
+}
+
+// internalErr — необработанное исключение обработчика: FastAPI отдаёт 500
+// текстом "Internal Server Error" (без деталей).
+func internalErr() *httpErr {
+	return &httpErr{status: http.StatusInternalServerError}
+}
+
+func invalidRequest() *httpErr {
+	return fail(http.StatusUnprocessableEntity, "invalid request")
+}
+
+func writeHTTPErr(w http.ResponseWriter, e *httpErr) {
+	if e.status >= http.StatusInternalServerError && e.detail == "" {
+		http.Error(w, "Internal Server Error", e.status)
+		return
+	}
+	jsonx.Write(w, e.status, "", map[string]string{"detail": e.detail})
+}
+
+// route — зависимости authorize и writable до обработчика (FastAPI
+// выполняет зависимости раньше валидации пути/тела).
+func (a *api) route(writable bool, fn func(http.ResponseWriter, *http.Request) *httpErr) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if e := a.authorize(r); e != nil {
+			writeHTTPErr(w, e)
+			return
+		}
+		if writable {
+			if e := a.writable(); e != nil {
+				writeHTTPErr(w, e)
+				return
+			}
+		}
+		if e := fn(w, r); e != nil {
+			writeHTTPErr(w, e)
+		}
+	}
+}
+
+// authorize — зависимость authorize() из studio.py: виджетный Bearer-токен
+// HOMEAPP_WIDGET_TOKEN (≥32 символов, не равен сервисному и календарному).
+func (a *api) authorize(r *http.Request) *httpErr {
+	secret := a.cfg.env("HOMEAPP_WIDGET_TOKEN")
+	if utf8.RuneCountInString(secret) < 32 ||
+		secret == a.cfg.env("STUDIO_SERVICE_TOKEN") ||
+		secret == a.cfg.env("HOMEAPP_CALENDAR_TOKEN") {
+		return fail(http.StatusServiceUnavailable, "widget authentication not configured")
+	}
+	authorization := r.Header.Get("Authorization")
+	if !hmac.Equal([]byte(authorization), []byte("Bearer "+secret)) {
+		return fail(http.StatusUnauthorized, "unauthorized")
+	}
+	return nil
+}
+
+// writable — зависимость writable() из studio.py: запись только владельцу.
+func (a *api) writable() *httpErr {
+	if a.cfg.env("HOMEAPP_OWNER_WRITES") != "1" {
+		return fail(http.StatusForbidden, "read-only")
+	}
+	return nil
+}
+
+func (a *api) health(w http.ResponseWriter, r *http.Request) {
+	jsonx.Write(w, http.StatusOK, "", map[string]bool{"ok": true})
+}
+
+// jsonErrors переписывает 404/405 ServeMux в форму FastAPI
+// ({"detail": "Not Found"} / {"detail": "Method Not Allowed"}).
+type jsonErrors struct {
+	next http.Handler
+}
+
+type errorWriter struct {
+	http.ResponseWriter
+	rewrite bool
+	status  int
+}
+
+func (w *errorWriter) WriteHeader(status int) {
+	// Ошибки самого ServeMux (404/405) приходят без application/json;
+	// осознанные HTTPException обработчиков ({"detail": "..."}) проходят как есть.
+	if (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) &&
+		w.Header().Get("Content-Type") != "application/json" {
+		w.rewrite = true
+		w.status = status
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *errorWriter) Write(data []byte) (int, error) {
+	if w.rewrite {
+		return len(data), nil
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (j jsonErrors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ew := &errorWriter{ResponseWriter: w}
+	j.next.ServeHTTP(ew, r)
+	if !ew.rewrite {
+		return
+	}
+	detail := "Not Found"
+	if ew.status == http.StatusMethodNotAllowed {
+		detail = "Method Not Allowed"
+	}
+	jsonx.Write(w, ew.status, "", map[string]string{"detail": detail})
+}
+
+// pathInt — параметр пути как int (FastAPI path-конвертация, ошибка → 422).
+func pathInt(r *http.Request, name string) (int64, *httpErr) {
+	value, ok := laxInt(r.PathValue(name))
+	if !ok {
+		return 0, invalidRequest()
+	}
+	return value, nil
+}
+
+// queryValue — последнее значение query-параметра (как FastAPI/Starlette).
+func queryValue(q url.Values, key string) (string, bool) {
+	values, ok := q[key]
+	if !ok || len(values) == 0 {
+		return "", false
+	}
+	return values[len(values)-1], true
+}
+
+// laxInt — int(str) pydantic (не strict): пробелы по краям и знак.
+func laxInt(raw string) (int64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	digits := s
+	if digits[0] == '+' || digits[0] == '-' {
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return 0, false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, false
+		}
+	}
+	value, err := strconv.ParseInt(s, 10, 64)
+	return value, err == nil
+}
+
+// jsonObject — строгое тело-объект Strict-моделей homeapp: лишние поля,
+// неверные типы и отсутствующие поля запрещены (→ 422 "invalid request").
+type jsonObject map[string]json.RawMessage
+
+// readJSONBody читает тело как JSON: FastAPI разбирает JSON только для
+// application/json (и */*+json) или без Content-Type; иное → 422.
+func readJSONBody(r *http.Request) ([]byte, *httpErr) {
+	contentType := r.Header.Get("Content-Type")
+	if contentType != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			return nil, invalidRequest()
+		}
+		main, sub, ok := strings.Cut(mediaType, "/")
+		if !ok || main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
+			return nil, invalidRequest()
+		}
+	}
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, invalidRequest()
+	}
+	return data, nil
+}
+
+func readBodyObject(r *http.Request) (jsonObject, *httpErr) {
+	raw, e := readJSONBody(r)
+	if e != nil {
+		return nil, e
+	}
+	var obj map[string]json.RawMessage
+	if err := jsonx.DecodeStrict(bytes.NewReader(raw), &obj); err != nil || obj == nil {
+		return nil, invalidRequest()
+	}
+	return jsonObject(obj), nil
+}
+
+// only проверяет, что в объекте только перечисленные ключи (extra=forbid).
+func (o jsonObject) only(keys ...string) bool {
+	if len(o) > len(keys) {
+		return false
+	}
+	for key := range o {
+		found := false
+		for _, allowed := range keys {
+			if key == allowed {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// str — строка JSON (null/число/bool запрещены: strict=True).
+func (o jsonObject) str(key string) (string, bool) {
+	raw, ok := o[key]
+	if !ok {
+		return "", false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+// integer — целое JSON-число без дробной части и экспоненты (strict int).
+func (o jsonObject) integer(key string) (int64, bool) {
+	raw, ok := o[key]
+	if !ok {
+		return 0, false
+	}
+	trimmed := string(bytes.TrimSpace(raw))
+	if trimmed == "" {
+		return 0, false
+	}
+	digits := trimmed
+	if digits[0] == '-' {
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return 0, false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, false
+		}
+	}
+	if len(digits) > 1 && digits[0] == '0' {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(trimmed, 10, 64)
+	return value, err == nil
+}
