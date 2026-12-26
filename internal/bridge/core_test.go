@@ -1051,7 +1051,7 @@ func TestHermesActionsJobsAudit(t *testing.T) {
 			t.Fatalf("статус %d: %s", resp.StatusCode, body)
 		}
 		want := `{"id":"` + id + `","action":"hermes-gateway.service/stop","state":"running","started":` +
-			strconv.FormatInt(f2.now.Unix(), 10) + `,"exit":null}`
+			strconv.FormatInt(f2.now.Unix(), 10) + `.0,"exit":null}`
 		if string(body) != want {
 			t.Errorf("running job = %s, ожидалось %s", body, want)
 		}
@@ -1254,12 +1254,12 @@ func TestPruneJobs(t *testing.T) {
 		s.jobsMu.Lock()
 		for i := 0; i < 5; i++ {
 			id := fmt.Sprintf("run%02d", i)
-			s.jobs[id] = &job{ID: id, Action: "a/run", State: "running", Started: float64(i)}
+			s.jobs[id] = &job{ID: id, Action: "a/run", State: "running", Started: pyFloat(i)}
 		}
 		for i := 0; i < 200; i++ {
 			id := fmt.Sprintf("fin%03d", i)
 			zero := 0
-			s.jobs[id] = &job{ID: id, Action: "a/done", State: "done", Started: 1000 + float64(i), Exit: &zero, seq: int64(1000 + i)}
+			s.jobs[id] = &job{ID: id, Action: "a/done", State: "done", Started: pyFloat(1000 + i), Exit: &zero, seq: int64(1000 + i)}
 		}
 		s.jobsMu.Unlock()
 
@@ -1296,7 +1296,7 @@ func TestPruneJobs(t *testing.T) {
 		for i := 0; i < 10; i++ {
 			id := fmt.Sprintf("fin%03d", i)
 			zero := 0
-			s.jobs[id] = &job{ID: id, State: "done", Started: float64(i), Exit: &zero, seq: int64(i)}
+			s.jobs[id] = &job{ID: id, State: "done", Started: pyFloat(i), Exit: &zero, seq: int64(i)}
 		}
 		s.jobsMu.Unlock()
 		s.pruneJobs()
@@ -1311,7 +1311,7 @@ func TestPruneJobs(t *testing.T) {
 		s.jobsMu.Lock()
 		for i := 0; i < 160; i++ {
 			id := fmt.Sprintf("run%03d", i)
-			s.jobs[id] = &job{ID: id, State: "running", Started: float64(i), seq: int64(i)}
+			s.jobs[id] = &job{ID: id, State: "running", Started: pyFloat(i), seq: int64(i)}
 		}
 		s.jobsMu.Unlock()
 		s.pruneJobs()
@@ -1329,7 +1329,7 @@ func TestPruneJobs(t *testing.T) {
 		s.jobs["b"] = &job{ID: "b", State: "done", Started: 5, Exit: &zero, seq: 2}
 		for i := 0; i < 149; i++ {
 			id := fmt.Sprintf("x%03d", i)
-			s.jobs[id] = &job{ID: id, State: "done", Started: 10 + float64(i), Exit: &zero, seq: int64(10 + i)}
+			s.jobs[id] = &job{ID: id, State: "done", Started: pyFloat(10 + i), Exit: &zero, seq: int64(10 + i)}
 		}
 		s.jobsMu.Unlock()
 		s.pruneJobs()

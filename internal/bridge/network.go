@@ -40,8 +40,8 @@ type netSample struct {
 type pingStat struct {
 	Host  string   `json:"host"`
 	OK    bool     `json:"ok"`
-	RTTMS *float64 `json:"rtt_ms"`
-	Loss  *float64 `json:"loss"`
+	RTTMS *pyFloat `json:"rtt_ms"`
+	Loss  *pyFloat `json:"loss"`
 }
 
 type networkDNS struct {
@@ -52,8 +52,8 @@ type networkDNS struct {
 
 type networkIface struct {
 	Name   string  `json:"name"`
-	RxMbps float64 `json:"rx_mbps"`
-	TxMbps float64 `json:"tx_mbps"`
+	RxMbps pyFloat `json:"rx_mbps"`
+	TxMbps pyFloat `json:"tx_mbps"`
 }
 
 type networkClient struct {
@@ -79,12 +79,13 @@ func (s *Server) pingStat(host string) pingStat {
 	result := pingStat{Host: host, OK: code == 0}
 	if match := pingLossRe.FindStringSubmatch(out); match != nil {
 		if value, err := strconv.ParseFloat(match[1], 64); err == nil {
-			result.Loss = &value
+			loss := pyFloat(value)
+			result.Loss = &loss
 		}
 	}
 	if match := pingRTTRe.FindStringSubmatch(out); match != nil {
 		if value, err := strconv.ParseFloat(match[1], 64); err == nil {
-			rounded := pyRound(value, 1)
+			rounded := pyFloat(pyRound(value, 1))
 			result.RTTMS = &rounded
 		}
 	}
@@ -143,7 +144,7 @@ func compareIntKeys(a, b []int64) int {
 // того же интерфейса со строго большим интервалом (> 1 с) и неубывающих
 // счётчиках — round((delta)*8/delta_t/1e6, 2); предыдущий замер обновляется
 // всегда. Ошибки чтения/разбора (OSError/IndexError/ValueError) → (0, 0).
-func (s *Server) readNetDevRates(iface string) (float64, float64) {
+func (s *Server) readNetDevRates(iface string) (pyFloat, pyFloat) {
 	raw, err := s.cfg.ReadFile(s.cfg.ProcNetDev)
 	if err != nil || !utf8.Valid(raw) {
 		return 0, 0
@@ -166,13 +167,13 @@ func (s *Server) readNetDevRates(iface string) (float64, float64) {
 			return 0, 0
 		}
 		now := s.nowSec()
-		rxMbps, txMbps := 0.0, 0.0
+		rxMbps, txMbps := pyFloat(0), pyFloat(0)
 		s.netMu.Lock()
 		previous := s.netPrev
 		if previous.iface == iface && now > previous.ts+1 && rx >= previous.rx && tx >= previous.tx {
 			delta := now - previous.ts
-			rxMbps = pyRound(float64(rx-previous.rx)*8/delta/1_000_000, 2)
-			txMbps = pyRound(float64(tx-previous.tx)*8/delta/1_000_000, 2)
+			rxMbps = pyFloat(pyRound(float64(rx-previous.rx)*8/delta/1_000_000, 2))
+			txMbps = pyFloat(pyRound(float64(tx-previous.tx)*8/delta/1_000_000, 2))
 		}
 		s.netPrev = netSample{iface: iface, rx: rx, tx: tx, ts: now}
 		s.netMu.Unlock()

@@ -38,9 +38,9 @@ type job struct {
 	Target   string   `json:"target,omitempty"`
 	RunID    any      `json:"run_id,omitempty"`
 	State    string   `json:"state"`
-	Started  float64  `json:"started"`
+	Started  pyFloat  `json:"started"`
 	Exit     *int     `json:"exit"`
-	Finished *float64 `json:"finished,omitempty"`
+	Finished *pyFloat `json:"finished,omitempty"`
 	Tail     *string  `json:"tail,omitempty"`
 	Output   *string  `json:"output,omitempty"`
 	Error    string   `json:"error,omitempty"`
@@ -77,7 +77,7 @@ func (s *Server) startAction(unit, action string) (*job, error) {
 		ID:      id,
 		Action:  unit + "/" + action,
 		State:   "running",
-		Started: s.nowSec(),
+		Started: pyFloat(s.nowSec()),
 	}
 	s.jobsMu.Lock()
 	s.jobsSeq++
@@ -87,7 +87,7 @@ func (s *Server) startAction(unit, action string) (*job, error) {
 	snapshot := *j
 	go func() {
 		code, out, errOut := s.run(120*time.Second, "sudo", "-n", "/usr/bin/systemctl", action, unit)
-		finished := s.nowSec()
+		finished := pyFloat(s.nowSec())
 		state := "done"
 		result := "ok"
 		errorText := ""
@@ -232,8 +232,8 @@ type updatesState struct {
 
 // moduleEntry — срок модуля из STATE_DIR/modules.json.
 type moduleEntry struct {
-	Expires float64 `json:"expires"`
-	SetAt   float64 `json:"set_at"`
+	Expires pyFloat `json:"expires"`
+	SetAt   pyFloat `json:"set_at"`
 }
 
 // moduleTitles — MODULES из lab_bridge.py (имя → заголовок, порядок как в
@@ -323,7 +323,7 @@ func (s *Server) loadModules() error {
 		if err != nil {
 			return fmt.Errorf("lab-bridge: modules.json: set_at модуля %s: %w", name, err)
 		}
-		loaded[name] = moduleEntry{Expires: expires, SetAt: setAt}
+		loaded[name] = moduleEntry{Expires: pyFloat(expires), SetAt: pyFloat(setAt)}
 	}
 	s.modulesMu.Lock()
 	s.modules = loaded

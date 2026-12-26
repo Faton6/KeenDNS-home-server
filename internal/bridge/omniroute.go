@@ -74,8 +74,8 @@ type omniUnitInfo struct {
 type omniUsageInfo struct {
 	Requests  int64   `json:"requests"`
 	Tokens    int64   `json:"tokens"`
-	Cost      float64 `json:"cost"`
-	OkPct     float64 `json:"ok_pct"`
+	Cost      pyFloat `json:"cost"`
+	OkPct     pyFloat `json:"ok_pct"`
 	Fallbacks int64   `json:"fallbacks"`
 }
 
@@ -481,8 +481,8 @@ func omniUsageFromSummary(summary map[string]any) (omniUsageInfo, error) {
 	return omniUsageInfo{
 		Requests:  requests,
 		Tokens:    tokens,
-		Cost:      cost,
-		OkPct:     okPct,
+		Cost:      pyFloat(cost),
+		OkPct:     pyFloat(okPct),
 		Fallbacks: fallbacks,
 	}, nil
 }
