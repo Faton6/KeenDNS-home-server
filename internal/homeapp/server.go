@@ -21,8 +21,8 @@ type api struct {
 	cfg Config
 }
 
-// NewAPI собирает HTTP-обработчик `homeapp api`. T15: /studio/courses*,
-// /calendar/*, /lab/catalog*; T16 — остальные /lab/*.
+// NewAPI собирает HTTP-обработчик `homeapp api`: /health, /studio/*,
+// /studio/ideas*, /calendar/*, /lab/* (прокси к hub, каталогу, lab-bridge и Orbit).
 func NewAPI(cfg Config) (http.Handler, error) {
 	a := &api{cfg: cfg}
 	mux := http.NewServeMux()
@@ -45,6 +45,39 @@ func NewAPI(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /lab/catalog/plan", a.route(true, a.catalogPlan))
 	mux.HandleFunc("POST /lab/catalog/install", a.route(true, a.catalogInstall))
 	mux.HandleFunc("POST /lab/catalog/domain", a.route(true, a.catalogDomain))
+	mux.HandleFunc("GET /lab/hermes/status", a.route(false, a.labHermesStatus))
+	mux.HandleFunc("GET /lab/hermes/logs", a.route(false, a.labHermesLogs))
+	mux.HandleFunc("POST /lab/hermes/{action}", a.route(true, a.labHermesAction))
+	mux.HandleFunc("GET /lab/jobs/{job_id}", a.route(false, a.labJob))
+	mux.HandleFunc("GET /lab/services", a.route(false, a.labServices))
+	mux.HandleFunc("GET /lab/omniroute/status", a.route(false, a.labOmnirouteStatus))
+	mux.HandleFunc("GET /lab/omniroute/errors", a.route(false, a.labOmnirouteErrors))
+	mux.HandleFunc("POST /lab/omniroute/keys", a.route(true, a.labOmnirouteKeyCreate))
+	mux.HandleFunc("POST /lab/omniroute/keys/{key_id}/revoke", a.route(true, a.labOmnirouteKeyRevoke))
+	mux.HandleFunc("GET /lab/omniroute/new-key", a.route(false, a.labOmnirouteNewKey))
+	mux.HandleFunc("POST /lab/omniroute/{action}", a.route(true, a.labOmnirouteAction))
+	mux.HandleFunc("GET /lab/weekbackup/status", a.route(false, a.labWeekbackupStatus))
+	mux.HandleFunc("GET /lab/weekbackup/logs", a.route(false, a.labWeekbackupLogs))
+	mux.HandleFunc("POST /lab/weekbackup/{action}", a.route(true, a.labWeekbackupAction))
+	mux.HandleFunc("GET /lab/network/status", a.route(false, a.labNetworkStatus))
+	mux.HandleFunc("GET /lab/local-ai/status", a.route(false, a.labLocalAIStatus))
+	mux.HandleFunc("POST /lab/local-ai/wol", a.route(true, a.labLocalAIWol))
+	mux.HandleFunc("GET /lab/orbit/state", a.route(false, a.labOrbitState))
+	mux.HandleFunc("POST /lab/orbit/change", a.route(true, a.labOrbitChange))
+	mux.HandleFunc("POST /lab/orbit/users", a.route(true, a.labOrbitUserAdd))
+	mux.HandleFunc("POST /lab/orbit/users/{uid}/rotate", a.route(true, a.labOrbitUserRotate))
+	mux.HandleFunc("POST /lab/orbit/users/{uid}/remove", a.route(true, a.labOrbitUserRemove))
+	mux.HandleFunc("POST /lab/orbit/users/{uid}/endpoint", a.route(true, a.labOrbitUserEndpoint))
+	mux.HandleFunc("POST /lab/orbit/providers", a.route(true, a.labOrbitProviderAdd))
+	mux.HandleFunc("POST /lab/orbit/providers/{pid}/edit", a.route(true, a.labOrbitProviderEdit))
+	mux.HandleFunc("POST /lab/orbit/providers/{pid}/{op}", a.route(true, a.labOrbitProviderOp))
+	mux.HandleFunc("POST /lab/orbit/rules", a.route(true, a.labOrbitRules))
+	mux.HandleFunc("POST /lab/orbit/usage", a.route(true, a.labOrbitUsage))
+	mux.HandleFunc("GET /lab/updates/status", a.route(false, a.labUpdatesStatus))
+	mux.HandleFunc("POST /lab/updates/{target}", a.route(true, a.labUpdatesRun))
+	mux.HandleFunc("POST /lab/updates/{target}/fix", a.route(true, a.labUpdatesFix))
+	mux.HandleFunc("GET /lab/modules/status", a.route(false, a.labModulesStatus))
+	mux.HandleFunc("POST /lab/modules/{name}/{action}", a.route(true, a.labModuleSwitch))
 	return jsonErrors{mux}, nil
 }
 
@@ -226,19 +259,26 @@ func laxInt(raw string) (int64, bool) {
 // неверные типы и отсутствующие поля запрещены (→ 422 "invalid request").
 type jsonObject map[string]json.RawMessage
 
+// jsonContentTypeValid — FastAPI разбирает тело как JSON только для
+// application/json (и */*+json) или без Content-Type.
+func jsonContentTypeValid(r *http.Request) bool {
+	contentType := r.Header.Get("Content-Type")
+	if contentType == "" {
+		return true
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	main, sub, ok := strings.Cut(mediaType, "/")
+	return ok && main == "application" && (sub == "json" || strings.HasSuffix(sub, "+json"))
+}
+
 // readJSONBody читает тело как JSON: FastAPI разбирает JSON только для
 // application/json (и */*+json) или без Content-Type; иное → 422.
 func readJSONBody(r *http.Request) ([]byte, *httpErr) {
-	contentType := r.Header.Get("Content-Type")
-	if contentType != "" {
-		mediaType, _, err := mime.ParseMediaType(contentType)
-		if err != nil {
-			return nil, invalidRequest()
-		}
-		main, sub, ok := strings.Cut(mediaType, "/")
-		if !ok || main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
-			return nil, invalidRequest()
-		}
+	if !jsonContentTypeValid(r) {
+		return nil, invalidRequest()
 	}
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
