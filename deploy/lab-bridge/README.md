@@ -1,8 +1,21 @@
 # lab-bridge
 
-Узкий мост хост-операций для home-api (ТЗ §3.2). Python stdlib, systemd-юнит
-от непривилегированного пользователя `homeagent`, слушает только адрес шлюза
-docker-сети управления `homeapp-mgmt` (172.30.0.1:8790).
+Узкий мост хост-операций для home-api (ТЗ §3.2). Go-бинарь `/opt/lab-bridge/lab-bridge`
+(статический, `CGO_ENABLED=0`), systemd-юнит от непривилегированного пользователя `homeagent`,
+слушает только адрес шлюза docker-сети управления `homeapp-mgmt` (`LAB_HOST`/`LAB_PORT`, по
+умолчанию 172.30.0.1:8790).
+
+## Сборка и установка
+
+- Сборка: `./deploy/build-binaries.sh` из корня репозитория собирает `dist/lab-bridge` (docker
+  `golang:1.26-bookworm`, `CGO_ENABLED=0`, `-trimpath`) и печатает `sha256sum dist/*`.
+- Установка: `install -o root -g homeagent -m 0755 dist/lab-bridge /opt/lab-bridge/lab-bridge`,
+  затем `systemctl daemon-reload && systemctl restart lab-bridge` (в юните
+  `ExecStart=/opt/lab-bridge/lab-bridge`).
+- Запуск вручную: `/opt/lab-bridge/lab-bridge` с окружением из `/etc/lab-bridge.env`
+  (обязательны `LAB_TOKEN_READ` и `LAB_TOKEN_CONTROL`; `LAB_HOST`, `LAB_PORT`, `LAB_STATE_DIR` —
+  см. `lab-bridge.env.example`).
+- Тесты: `go test ./...` из корня репозитория (пакеты `internal/bridge`, `cmd/lab-bridge`).
 
 Права: sudoers-файл `sudoers-lab-bridge` (systemctl start/stop/restart
 hermes-gateway.service и omniroute.service; чтение gateway_state.json и

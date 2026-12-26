@@ -16,20 +16,25 @@ KeenDNS. [Как устроены каталог и доступ](deploy/home-ca
 
 ## Состав сервисов
 
+Сервисы написаны на Go (модуль `github.com/Faton6/home-lab`, `cmd/<сервис>` + `internal/<сервис>`):
+`hub` и `homeapp` собираются в Docker-образы, `lab-bridge`, `orbit` и `home-catalog` — статические
+бинари (`CGO_ENABLED=0`) в `/opt/<сервис>` под systemd.
+
 | Сервис | Контейнер / юнит | Порт | Назначение |
 |---|---|---|---|
 | Homarr | `homarr` (штатный образ, digest закреплён) | 7575 | Единая панель: доски «home» и «orbit», Custom Widgets v2 |
-| homeapp API | `home-api` | 8080 (внутри сети) | Адаптер для виджетов: `/studio/*`, `/lab/*`, календарь iCal |
-| homeapp чат | `home-chat` | 7576 | Чат Hermes (профили `ctf/prog/ptlab/research`), iframe на доске |
-| Orbit UI | `home-orbit-ui` | 7577 | Полная панель Orbit для LAN; в Homarr — нативный виджет «Orbit · Управление» |
+| homeapp API | `home-api` (образ `homeapp/api:1`, подкоманда `api`) | 8080 (внутри сети) | Адаптер для виджетов: `/studio/*`, `/lab/*`, календарь iCal |
+| homeapp чат | `home-chat` (образ `homeapp/api:1`, подкоманда `chat`) | 7576 | Чат Hermes (профили `ctf/prog/ptlab/research`), iframe на доске |
+| Orbit UI | `home-orbit-ui` (образ `homeapp/api:1`, подкоманда `orbit-ui`) | 7577 | Полная панель Orbit для LAN; в Homarr — нативный виджет «Orbit · Управление» |
 | Navidrome | `navidrome` | 4533 (внутри сети) | Музыкальная библиотека; интеграция Homarr + виджет mediaServer |
-| Контур (Studio) | `home_service-studio-1` (build `./hub`) | 8787 | Студия: публикации, подборки Immich, `viblearn` |
+| Контур (Studio) | `home_service-studio-1` (build: `hub/Dockerfile`) | 8787 | Студия: публикации, подборки Immich, `viblearn` |
 | Studio vision (опц.) | `studio-vision` (Ollama) | — | Локальные подписи к изображениям (профиль `vision`) |
 | Immich | `immich_server`, `immich_machine_learning`, `immich_postgres`, `immich_redis` | 5083 (web), 3003 (ML) | Хранилище фото и видео |
 | Nextcloud | `nextcloud` + `nextcloud_db` (MariaDB) | 8080 | Облачное хранилище документов |
 | Collabora | `collabora` | 8090 | Онлайн-редактор офисных документов для Nextcloud |
-| Orbit | `orbit.service` (systemd) | 8765 | Подписки VLESS: выдача, ротация, провайдеры, расход |
-| lab-bridge | `lab-bridge.service` (systemd) | 8790 (внутри `172.30.0.0/24`) | Управление службами, логи, WoL машины ИИ |
+| Orbit | `orbit.service` (systemd, `/opt/orbit/orbit`) | 8765 | Подписки VLESS: выдача, ротация, провайдеры, расход |
+| lab-bridge | `lab-bridge.service` (systemd, `/opt/lab-bridge/lab-bridge`) | 8790 (внутри `172.30.0.0/24`) | Управление службами, логи, WoL машины ИИ |
+| home-catalog | `home-catalog.socket` (systemd, `/opt/home-catalog/catalog`) | сокет `/run/home-catalog/api.sock` | Каталог self-host приложений для доски `apps` |
 | OmniRoute | `omniroute.service` (systemd) | 20128 (только lo) | Маршрутизатор моделей; управление через lab-bridge |
 | Hermes gateway | `hermes-gateway.service` (systemd) | 127.0.0.1:8642 | API Hermes для чата и профилей |
 | manager.py (legacy) | — | — | Старый Telegram-бот/бэкапы основного стека, не обязателен |
@@ -48,19 +53,38 @@ compose.studio.manager.yml
 studio.sh                 # установка/запуск Контура (создаёт hub/hub.env, задаёт PUBLIC_URL)
 configure_studio.py       # правка hub/hub.env без потери секретов
 manager.py                # legacy Telegram-бот / бэкапы / health-check основного стека
-hub/                      # Контур: сервер (server.py, jobs.py, publish.py, study.py=viblearn, coursekit.py), web-интерфейс
-homeapp/                  # адаптер home-api: studio.py, learning.py, ideas.py, lab.py, chat.py, orbit_ui.py, calendar_feed.py
-lab-bridge/               # хост-агент системы (systemd): статусы, логи, рестарты, WoL (.34)
-orbit/                    # Orbit: приложение и база (systemd)
+cmd/                      # точки входа Go-сервисов: hub, homeapp, lab-bridge, orbit, home-catalog
+internal/                 # реализация сервисов на Go (hub, homeapp, bridge, orbit, catalog, httpx, ...)
+hub/                      # Контур: web/ (интерфейс, go:embed), first.json, brief.md, Dockerfile, embed.go
+homeapp/                  # homeapp: web/ (статика чата и orbit-ui, go:embed), Dockerfile, embed.go
 hermes/                   # интеграция Hermes: skill study-coach, pairing (connect.py, install.sh)
 tools/homarr/             # скрипты Custom Widgets v2 и раскладки досок Homarr
-deploy/                   # systemd-юниты, compose, примеры env: homeapp/, lab-bridge/, orbit/, omniroute/
+deploy/                   # systemd-юниты, compose, примеры env, build-binaries.sh: homeapp/, lab-bridge/, orbit/, home-catalog/, omniroute/
+docs/                     # план и спецификация переписывания на Go (docs/superpowers/)
 STUDIO-hub.md             # документация Контура (Immich, Hermes, Telegram, Instagram)
 STUDY.md                  # документация viblearn (курсы, напоминания, Hermes)
 STUDIO.md                 # статус интеграции Homarr и Студии (P1)
 ai-lab-tz-v2.3.md         # актуальное ТЗ; v1/v2/v2.1 — история
 audit-2026-12-23.md       # журнал работ по этапам
 ```
+
+## Сборка и тесты
+
+Go 1.26 (`go.mod`), все бинари собираются с `CGO_ENABLED=0`, статика встроена через `go:embed`.
+Из корня репозитория:
+
+```bash
+go test ./...                                         # тесты всех пакетов (cmd/*, internal/*)
+go build ./...                                        # проверка сборки
+docker build -f hub/Dockerfile .                      # образ Контура (compose собирает его же)
+docker build -f homeapp/Dockerfile -t homeapp/api:1 . # образ homeapp (api, chat, orbit-ui)
+./deploy/build-binaries.sh                            # dist/{lab-bridge,orbit,home-catalog} + sha256sum
+```
+
+Образы `hub/Dockerfile` и `homeapp/Dockerfile` — multi-stage: `golang:1.26-bookworm` →
+`debian:bookworm-slim`. Бинари из `dist/` устанавливаются в `/opt/<сервис>/` и запускаются
+systemd-юнитами из `deploy/` — см. README в `deploy/lab-bridge/`, `deploy/orbit/`,
+`deploy/home-catalog/`.
 
 ## Быстрый старт
 
@@ -75,12 +99,15 @@ sh studio.sh https://studio.example.org
 Доступ к сервисам: Immich — `http://<host>:5083`, Nextcloud — `http://<host>:8080`,
 Collabora — `http://<host>:8090`, Контур — `http://<host>:8787`.
 
-Новый слой (Homarr, homeapp, Orbit, lab-bridge) разворачивается по README из `deploy/`:
+Новый слой (Homarr, homeapp, Orbit, lab-bridge, home-catalog) разворачивается по README из `deploy/`:
 
-- `deploy/homeapp/README.md` — образы `homeapp/py:1` → `homeapp/api:1`, compose-фрагменты,
-  `/etc/homeapp/*.env`, видимые ссылки и откат;
-- `deploy/lab-bridge/README.md` — пользователь `homeagent`, sudoers, юниты, сеть `homeapp-mgmt`;
-- `deploy/orbit/README.md` — systemd-юнит и правила iptables;
+- `deploy/homeapp/README.md` — образ `homeapp/api:1` (`homeapp/Dockerfile`), `update-homeapp.sh`,
+  compose-фрагменты, `/etc/homeapp/*.env`, видимые ссылки и откат;
+- `deploy/lab-bridge/README.md` — Go-бинарь `/opt/lab-bridge/lab-bridge`, пользователь `homeagent`,
+  sudoers, юниты, сеть `homeapp-mgmt`;
+- `deploy/orbit/README.md` — Go-бинарь `/opt/orbit/orbit`, systemd-юнит и правила iptables;
+- `deploy/home-catalog/README.md` — Go-бинарь `/opt/home-catalog/catalog` (socket activation),
+  доска `apps`;
 - `deploy/omniroute/` — юниты OmniRoute и firewall;
 - `tools/homarr/homarr_sync.py --check|--apply` — синхронизация Custom Widgets v2 и досок Homarr
   (справочно нужен клон исходников Homarr в `homarr/`, он не коммитится).
