@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-module = Path(__file__).resolve().parents[2] / "deploy/homeapp/ideas_snapshot.py"
+module = Path(__file__).resolve().parents[1] / "deploy/homeapp/ideas_snapshot.py"
 spec = importlib.util.spec_from_file_location("ideas_snapshot", module)
 backup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup)
