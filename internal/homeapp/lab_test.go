@@ -716,7 +716,7 @@ func TestOrbitChangeModel(t *testing.T) {
 	f := newLabFixture(t, nil, orbit, nil)
 	base := f.env["ORBIT_URL"]
 
-	full := `{"action":"user","trusted_ref":"ref","uid":2,"pid":3,"name":"N","data":"D","mode":"home","cap":1.5,"priority":5,"services":["a","b"],"domains":["x"],"networks":{"lan":["10.0.0.0/24"]},"readings":{"7":2.5},"modern":true}`
+	full := `{"action":"user","trusted_ref":"ref","uid":2,"pid":3,"name":"N","data":"D","mode":"home","cap":1.5,"priority":5,"services":["a","b"],"domains":["x"],"networks":{"lan":["10.0.0.0/24"]},"readings":{},"modern":true}`
 	if r := f.post("/lab/orbit/change", full, ""); r.status != 200 {
 		t.Fatalf("POST /lab/orbit/change = %d %s", r.status, r.body)
 	}
@@ -782,6 +782,10 @@ func TestOrbitChangeModel(t *testing.T) {
 		`{"action":"refresh","networks":{"lan":[1]}}`,
 		`{"action":"refresh","networks":{"lan":null}}`,
 		`{"action":"refresh","readings":[]}`,
+		`{"action":"refresh","readings":{"7":2.5}}`,
+		`{"action":"refresh","readings":{"07":1}}`,
+		`{"action":"refresh","readings":{"+7":1}}`,
+		`{"action":"refresh","readings":{" 7":1}}`,
 		`{"action":"refresh","readings":{"a":1}}`,
 		`{"action":"refresh","readings":{"1":"x"}}`,
 		`{"action":"refresh","readings":{"1":true}}`,
@@ -804,6 +808,7 @@ func TestOrbitChangeModel(t *testing.T) {
 		`{"action":"refresh","cap":0,"priority":1,"uid":0,"pid":0}`,
 		`{"action":"refresh","cap":10000000,"priority":999}`,
 		`{"action":"refresh","services":[],"domains":[],"networks":{},"readings":{}}`,
+		`{"action":"refresh","readings":null}`,
 	}
 	for _, body := range edge {
 		if r := f.post("/lab/orbit/change", body, ""); r.status != 200 {

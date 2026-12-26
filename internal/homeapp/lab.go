@@ -187,28 +187,18 @@ func parseNetworks(value any) (map[string][]string, bool) {
 	return result, true
 }
 
-// parseReadings — dict[int, float] | None.
+// parseReadings — dict[int, float] | None. Pydantic 2.x в strict-режиме
+// отклоняет строковые JSON-ключи для dict[int, float], поэтому валидны
+// только null и пустой объект.
 func parseReadings(value any) (map[int64]float64, bool) {
 	if value == nil {
 		return nil, true
 	}
 	object, ok := value.(map[string]any)
-	if !ok {
+	if !ok || len(object) != 0 {
 		return nil, false
 	}
-	result := make(map[int64]float64, len(object))
-	for key, raw := range object {
-		parsedKey, ok := laxInt(key)
-		if !ok {
-			return nil, false
-		}
-		number, ok := pyJSONNumber(raw)
-		if !ok {
-			return nil, false
-		}
-		result[parsedKey] = number
-	}
-	return result, true
+	return map[int64]float64{}, true
 }
 
 // --- Модели запросов ---
