@@ -11,7 +11,7 @@ StateDirectory=self-host
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/self-host
 WorkingDirectory=/var/lib/self-host
-ExecStart=/usr/bin/python3 -I /opt/home-catalog/catalog.py
+ExecStart=/opt/home-catalog/catalog
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
