@@ -305,6 +305,24 @@ func (a *App) loop(ctx context.Context, every time.Duration, fn func(context.Con
 	}
 }
 
+// StartJobs — jobs.start(): фоновые циклы dispatch (3 с), generate (8 с) и
+// bot (15 с); циклы живут до отмены ctx. study.start() запускает StartStudy,
+// probe — StartProbe (как отдельные потоки в hub/server.py::__main__).
+func (a *App) StartJobs(ctx context.Context) {
+	go a.loop(ctx, 3*time.Second, func(ctx context.Context) error {
+		a.dispatchOnce(ctx)
+		return nil
+	})
+	go a.loop(ctx, 8*time.Second, func(ctx context.Context) error {
+		a.generateOnce(ctx)
+		return nil
+	})
+	go a.loop(ctx, 15*time.Second, func(ctx context.Context) error {
+		a.botOnce(ctx)
+		return nil
+	})
+}
+
 // generateOnce — один шаг jobs.generate(): расписание слотов research/media
 // (enqueue со stamp kind-YYYY-MM-DD), затем первая queued-задача: running →
 // runJob (research через researchFn, media-конвейер Immich/ffmpeg) → статус

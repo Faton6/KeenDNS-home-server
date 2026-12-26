@@ -37,9 +37,4 @@ fi
 docker compose "$@" config -q
 docker compose "$@" up -d --no-deps --build studio
 docker compose "$@" ps studio
-docker compose "$@" exec -T studio python -c '
-import connections
-connections.load()
-for service,status in connections.diagnose().items():
-    print(service, "·", status)
-'
+docker compose "$@" exec -T studio /app/hub diagnose

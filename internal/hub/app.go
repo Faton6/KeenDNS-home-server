@@ -47,15 +47,11 @@ type App struct {
 	researchFn func(ctx context.Context, note string, history []string) (map[string]any, error)
 }
 
-// New открывает DATA/hub.sqlite, создаёт схему и нормализует состояние после
-// перезапуска, затем сеет первый пост из first.json и загружает сохранённые
-// настройки подключений из DATA/connections.json (если файл есть).
-func New(cfg Config) (*App, error) {
+// newApp подставляет дефолты Config и создаёт App без открытия хранилища
+// (общая часть New и NewDiagnostics).
+func newApp(cfg Config) (*App, error) {
 	if cfg.DataDir == "" {
 		return nil, errors.New("hub: Config.DataDir не задан")
-	}
-	if cfg.Web == nil {
-		return nil, errors.New("hub: Config.Web не задан")
 	}
 	if cfg.Env == nil {
 		cfg.Env = os.Getenv
@@ -78,6 +74,24 @@ func New(cfg Config) (*App, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = httpx.Client
 	}
+	a := &App{cfg: cfg}
+	a.srv.sessions = make(map[string]float64)
+	a.srv.checks = make(map[string]bool)
+	a.handler = http.HandlerFunc(a.serveHTTP)
+	return a, nil
+}
+
+// New открывает DATA/hub.sqlite, создаёт схему и нормализует состояние после
+// перезапуска, затем сеет первый пост из first.json и загружает сохранённые
+// настройки подключений из DATA/connections.json (если файл есть).
+func New(cfg Config) (*App, error) {
+	a, err := newApp(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Web == nil {
+		return nil, errors.New("hub: Config.Web не задан")
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("hub: каталог данных %s: %w", cfg.DataDir, err)
 	}
@@ -89,13 +103,10 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{cfg: cfg, store: st}
+	a.store = st
 	a.publishFn = a.publish
 	a.notifyFn = a.notify
 	a.researchFn = a.research
-	a.srv.sessions = make(map[string]float64)
-	a.srv.checks = make(map[string]bool)
-	a.handler = http.HandlerFunc(a.serveHTTP)
 	if err := a.init(context.Background()); err != nil {
 		st.close()
 		return nil, err
@@ -107,8 +118,26 @@ func New(cfg Config) (*App, error) {
 	return a, nil
 }
 
+// NewDiagnostics — App только для диагностики подключений (подкоманда
+// diagnose): читает DATA/connections.json поверх env (как connections.load()
+// в studio.sh), но не открывает hub.sqlite и не выполняет init() с
+// нормализацией posts/jobs — не трогает БД работающего сервера.
+func NewDiagnostics(cfg Config) (*App, error) {
+	a, err := newApp(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.loadConnections(); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 // Close закрывает хранилище.
 func (a *App) Close() error {
+	if a.store == nil {
+		return nil
+	}
 	return a.store.close()
 }
 
