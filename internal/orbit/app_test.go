@@ -416,6 +416,9 @@ func TestAppIndex(t *testing.T) {
 	if !bytes.Equal(res.body, orbitassets.IndexHTML) {
 		t.Error("GET / не совпадает со встроенным index.html")
 	}
+	if got := res.header.Get("Accept-Ranges"); got != "bytes" {
+		t.Errorf("Accept-Ranges = %q, ожидалось %q (FileResponse)", got, "bytes")
+	}
 	if got := res.header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q", got)
 	}
@@ -509,6 +512,42 @@ func TestAppDashboard(t *testing.T) {
 	env2 := newAppEnv(t, func(cfg *orbit.AppConfig) { cfg.Base = "https://orbit.example.net/" })
 	if base := env2.dashboard(t)["base"]; base != "https://orbit.example.net" {
 		t.Errorf("base = %v", base)
+	}
+}
+
+// TestAppDashboardPythonFloats: REAL-значения в /api пишутся как float Python
+// ("cap":0.0, "usage":4.0), а отсутствующее показание — int 0 (usage.get(...,0)).
+func TestAppDashboardPythonFloats(t *testing.T) {
+	env := newAppEnv(t)
+	homeLink := env.user["home"].(string)
+	if status, body := env.post(t, map[string]any{"action": "user", "name": "Manual", "data": homeLink}); status != http.StatusOK {
+		t.Fatalf("user: %d %v", status, body)
+	}
+	for _, name := range []string{"P", "Q"} {
+		if status, body := env.post(t, map[string]any{"action": "provider", "name": name, "mode": "both", "data": homeLink, "cap": 4}); status != http.StatusOK {
+			t.Fatalf("provider %s: %d %v", name, status, body)
+		}
+	}
+	d := env.dashboard(t)
+	uid := intField(t, findUser(t, d, "Manual"), "id")
+	pid := intField(t, findProvider(t, d, "P"), "id")
+	qid := intField(t, findProvider(t, d, "Q"), "id")
+	if status, body := env.post(t, map[string]any{"action": "usage", "uid": uid, "pid": pid, "cap": 4}); status != http.StatusOK {
+		t.Fatalf("usage: %d %v", status, body)
+	}
+	if status, body := env.post(t, map[string]any{"action": "edit", "pid": pid, "cap": 0, "priority": 1}); status != http.StatusOK {
+		t.Fatalf("edit: %d %v", status, body)
+	}
+	res := env.get(t, "/api")
+	raw := string(res.body)
+	if !strings.Contains(raw, `"cap":0.0`) {
+		t.Errorf("в /api нет \"cap\":0.0: %s", res.body)
+	}
+	if want := `"` + strconv.Itoa(pid) + `":4.0`; !strings.Contains(raw, want) {
+		t.Errorf("в /api нет %s: %s", want, res.body)
+	}
+	if a, b := `"`+strconv.Itoa(qid)+`":0,`, `"`+strconv.Itoa(qid)+`":0}`; !strings.Contains(raw, a) && !strings.Contains(raw, b) {
+		t.Errorf("в /api нет %s/%s (int 0 для отсутствующего показания): %s", a, b, res.body)
 	}
 }
 
