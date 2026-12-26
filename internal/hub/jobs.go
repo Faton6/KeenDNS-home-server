@@ -307,9 +307,8 @@ func (a *App) loop(ctx context.Context, every time.Duration, fn func(context.Con
 
 // generateOnce — один шаг jobs.generate(): расписание слотов research/media
 // (enqueue со stamp kind-YYYY-MM-DD), затем первая queued-задача: running →
-// research (researchFn) → новый пост review → статус done → notifyFn.
-// В Task 9 реализованы расписание и ветка research; media-конвейер
-// (Immich/ffmpeg/assemble), тексты ошибок по Python-типам и бот — Task 11.
+// runJob (research через researchFn, media-конвейер Immich/ffmpeg) → статус
+// done или ошибка по Python-типу → notifyFn.
 func (a *App) generateOnce(ctx context.Context) {
 	if err := a.generate(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("hub: generateOnce: %T", err)
@@ -404,30 +403,7 @@ func (a *App) generate(ctx context.Context) error {
 	if !claimed {
 		return nil
 	}
-	status := "done"
-	if jobKind == "research" {
-		history, err := researchHistory(archive)
-		if err != nil {
-			return err
-		}
-		var result map[string]any
-		if a.researchFn == nil {
-			err = errors.New("hub: research не настроен")
-		} else {
-			result, err = a.researchFn(ctx, jobNote, history)
-		}
-		if err != nil {
-			status = "Проверьте Hermes и источник · " + pythonErrorName(err)
-		} else if err := a.store.writeTx(ctx, func(conn *sql.Conn) error {
-			return addPost(ctx, conn, jobKind, result)
-		}); err != nil {
-			// try в generate() покрывает и research(), и add().
-			status = "Проверьте Hermes и источник · " + pythonErrorName(err)
-		}
-	} else {
-		// media-конвейер (Immich/ffmpeg/assemble) — Task 11.
-		status = "Проверьте Immich и ключ · " + pythonErrorName(errors.New("hub: media не реализовано"))
-	}
+	status := a.runJob(ctx, jobID, jobKind, jobNote, archive)
 	if err := a.store.writeTx(ctx, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, "update jobs set status=? where id=?", status, jobID)
 		return err
@@ -444,13 +420,14 @@ func (a *App) generate(ctx context.Context) error {
 	return nil
 }
 
-// researchHistory — [p.get("source") or p["title"] for p in archive].
+// researchHistory — [p.get("source") or p["title"] for p in archive];
+// ошибки — с Python-именами типов (AttributeError/KeyError) для статуса задания.
 func researchHistory(archive []any) ([]string, error) {
 	history := make([]string, 0, len(archive))
 	for _, item := range archive {
 		post, ok := item.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("hub: generate: пост не объект (%T)", item) // AttributeError
+			return nil, &pyErr{name: "AttributeError", msg: "post"}
 		}
 		if source, has := post["source"]; has && jsonTruthy(source) {
 			history = append(history, pyStr(source))
@@ -458,7 +435,7 @@ func researchHistory(archive []any) ([]string, error) {
 		}
 		title, has := post["title"]
 		if !has {
-			return nil, fmt.Errorf("hub: generate: нет title у поста") // KeyError
+			return nil, &pyErr{name: "KeyError", msg: "title"}
 		}
 		history = append(history, pyStr(title))
 	}

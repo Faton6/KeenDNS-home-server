@@ -17,14 +17,16 @@ import (
 
 // Config — параметры приложения hub.
 type Config struct {
-	DataDir    string                                                // каталог данных (DATA): hub.sqlite, media/…
-	Web        fs.FS                                                 // встроенная статика: "web/...", "first.json", "brief.md"
-	Env        func(string) string                                   // nil → os.Getenv
-	LookupEnv  func(string) (string, bool)                           // nil → вывод из Env (непустое = задано)
-	Now        func() time.Time                                      // nil → time.Now
-	Location   *time.Location                                        // nil → Europe/Istanbul из TZ, иначе фиксированный +03:00
-	HTTPClient func(timeout time.Duration, follow bool) *http.Client // nil → httpx.Client
-	BaseURLs   map[string]string                                     // переопределения базовых URL внешних сервисов (тесты)
+	DataDir    string                                                                                       // каталог данных (DATA): hub.sqlite, media/…
+	Web        fs.FS                                                                                        // встроенная статика: "web/...", "first.json", "brief.md"
+	Env        func(string) string                                                                          // nil → os.Getenv
+	LookupEnv  func(string) (string, bool)                                                                  // nil → вывод из Env (непустое = задано)
+	Now        func() time.Time                                                                             // nil → time.Now
+	Location   *time.Location                                                                               // nil → Europe/Istanbul из TZ, иначе фиксированный +03:00
+	HTTPClient func(timeout time.Duration, follow bool) *http.Client                                        // nil → httpx.Client
+	BaseURLs   map[string]string                                                                            // переопределения базовых URL внешних сервисов (тесты)
+	Run        func(ctx context.Context, name string, args []string, timeout time.Duration) ([]byte, error) // nil → exec ffmpeg
+	Sleep      func(d time.Duration)                                                                        // nil → time.Sleep
 }
 
 // App — приложение hub: конфиг с подставленными дефолтами, хранилище SQLite,
@@ -37,9 +39,9 @@ type App struct {
 	handler http.Handler
 	srv     srvState
 
-	// Хуки Task 11: публикация в сеть, уведомление и research-конвейер.
-	// В Task 9 равны nil: dispatch не ходит в сеть (LIVE=1 → "unknown"),
-	// generateOnce без researchFn ставит заданию статус ошибки.
+	// Хуки Task 11: публикация в сеть, уведомление и research-конвейер;
+	// New подставляет реальные реализации (a.publish/a.notify/a.research),
+	// тесты могут подменять поля.
 	publishFn  func(ctx context.Context, net string, data map[string]any) (string, error)
 	notifyFn   func(ctx context.Context, text string)
 	researchFn func(ctx context.Context, note string, history []string) (map[string]any, error)
@@ -88,6 +90,9 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a := &App{cfg: cfg, store: st}
+	a.publishFn = a.publish
+	a.notifyFn = a.notify
+	a.researchFn = a.research
 	a.srv.sessions = make(map[string]float64)
 	a.srv.checks = make(map[string]bool)
 	a.handler = http.HandlerFunc(a.serveHTTP)
