@@ -15,7 +15,7 @@
 - Запуск вручную: `/opt/lab-bridge/lab-bridge` с окружением из `/etc/lab-bridge.env`
   (обязательны `LAB_TOKEN_READ` и `LAB_TOKEN_CONTROL`; `LAB_HOST`, `LAB_PORT`, `LAB_STATE_DIR` —
   см. `lab-bridge.env.example`).
-- Тесты: `go test ./...` из корня репозитория (пакеты `internal/bridge`, `cmd/lab-bridge`).
+- Тесты: `go test ./...` из корня репозитория (пакет `internal/bridge`).
 
 Права: sudoers-файл `sudoers-lab-bridge` (systemctl start/stop/restart
 hermes-gateway.service и omniroute.service; чтение gateway_state.json и

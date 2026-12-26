@@ -136,8 +136,8 @@ func newOrbitFixture(t *testing.T, overrides map[string]string) *orbitFixture {
 	f.boardURL, f.orbitURL = board.URL, orbit.URL
 	f.baseURLs = map[string]string{"board": board.URL, "orbit": orbit.URL}
 	web := fstest.MapFS{
-		"app/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)},
-		"app/orbit.js":   &fstest.MapFile{Data: []byte(orbitJSFixture)},
+		"web/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)},
+		"web/orbit.js":   &fstest.MapFile{Data: []byte(orbitJSFixture)},
 	}
 	handler, err := NewOrbitUI(Config{
 		Env:      func(key string) string { return f.env[key] },
@@ -968,8 +968,8 @@ func TestOrbitUIQRProxy(t *testing.T) {
 // срезаются), прод-дефолт http://172.30.0.1:8765, BaseURLs["orbit"] важнее env.
 func TestOrbitUIOrbitURL(t *testing.T) {
 	web := fstest.MapFS{
-		"app/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)},
-		"app/orbit.js":   &fstest.MapFile{Data: []byte(orbitJSFixture)},
+		"web/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)},
+		"web/orbit.js":   &fstest.MapFile{Data: []byte(orbitJSFixture)},
 	}
 	cases := []struct {
 		name     string
@@ -1009,17 +1009,17 @@ func TestOrbitUIOrbitURL(t *testing.T) {
 }
 
 // TestOrbitUINewOrbitUIErrors — NewOrbitUI требует Config.Web и оба файла
-// статики orbit-ui (app/orbit.html, app/orbit.js).
+// статики orbit-ui (web/orbit.html, web/orbit.js).
 func TestOrbitUINewOrbitUIErrors(t *testing.T) {
 	if _, err := NewOrbitUI(Config{}); err == nil {
 		t.Fatal("NewOrbitUI без Config.Web должен вернуть ошибку")
 	}
-	noJS := fstest.MapFS{"app/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)}}
+	noJS := fstest.MapFS{"web/orbit.html": &fstest.MapFile{Data: []byte(orbitHTMLFixture)}}
 	if _, err := NewOrbitUI(Config{Web: noJS}); err == nil {
-		t.Fatal("NewOrbitUI без app/orbit.js должен вернуть ошибку")
+		t.Fatal("NewOrbitUI без web/orbit.js должен вернуть ошибку")
 	}
-	noHTML := fstest.MapFS{"app/orbit.js": &fstest.MapFile{Data: []byte(orbitJSFixture)}}
+	noHTML := fstest.MapFS{"web/orbit.js": &fstest.MapFile{Data: []byte(orbitJSFixture)}}
 	if _, err := NewOrbitUI(Config{Web: noHTML}); err == nil {
-		t.Fatal("NewOrbitUI без app/orbit.html должен вернуть ошибку")
+		t.Fatal("NewOrbitUI без web/orbit.html должен вернуть ошибку")
 	}
 }

@@ -89,7 +89,7 @@ func TestParseArgsErrors(t *testing.T) {
 // TestEmbeddedAssets — встроенная статика содержит файлы, которые читают
 // NewChat/NewOrbitUI из Config.Web.
 func TestEmbeddedAssets(t *testing.T) {
-	for _, name := range []string{"app/chat.html", "app/client.js", "app/orbit.html", "app/orbit.js"} {
+	for _, name := range []string{"web/chat.html", "web/client.js", "web/orbit.html", "web/orbit.js"} {
 		data, err := fs.ReadFile(homeappassets.FS, name)
 		if err != nil {
 			t.Errorf("встроенная статика: %s: %v", name, err)
@@ -102,8 +102,8 @@ func TestEmbeddedAssets(t *testing.T) {
 }
 
 // TestNewHandlerEmbeddedAssets — newHandler собирает api, chat и orbit-ui
-// из встроенного FS (NewChat/NewOrbitUI читают app/chat.html, app/client.js,
-// app/orbit.html, app/orbit.js).
+// из встроенного FS (NewChat/NewOrbitUI читают web/chat.html, web/client.js,
+// web/orbit.html, web/orbit.js).
 func TestNewHandlerEmbeddedAssets(t *testing.T) {
 	for _, cmd := range []string{"api", "chat", "orbit-ui"} {
 		cfg, err := parseArgs([]string{cmd})

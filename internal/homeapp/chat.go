@@ -1,6 +1,6 @@
 package homeapp
 
-// Приложение `homeapp chat` — порт homeapp/app/chat.py: чат Hermes за
+// Приложение `homeapp chat` — порт chat.py из homeapp/app: чат Hermes за
 // сессией владельца Homarr. Только фиксированные адреса: доска Homarr
 // (BOARD) и loopback Hermes (127.0.0.1:8642); тесты подменяют их через
 // Config.BaseURLs ("board", "hermes"). Ответ /send — NDJSON в формате
@@ -79,17 +79,17 @@ type chat struct {
 }
 
 // NewChat собирает обработчик `homeapp chat`: GET /, GET /client.js,
-// POST /history, POST /send. Статика — из Config.Web ("app/chat.html",
-// "app/client.js"), внешние адреса — Config.BaseURLs ("board", "hermes").
+// POST /history, POST /send. Статика — из Config.Web ("web/chat.html",
+// "web/client.js"), внешние адреса — Config.BaseURLs ("board", "hermes").
 func NewChat(cfg Config) (http.Handler, error) {
 	if cfg.Web == nil {
 		return nil, errors.New("homeapp: Config.Web не задан (статика chat)")
 	}
-	html, err := fs.ReadFile(cfg.Web, "app/chat.html")
+	html, err := fs.ReadFile(cfg.Web, "web/chat.html")
 	if err != nil {
 		return nil, fmt.Errorf("homeapp: chat: %w", err)
 	}
-	script, err := fs.ReadFile(cfg.Web, "app/client.js")
+	script, err := fs.ReadFile(cfg.Web, "web/client.js")
 	if err != nil {
 		return nil, fmt.Errorf("homeapp: chat: %w", err)
 	}

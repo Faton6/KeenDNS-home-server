@@ -145,8 +145,8 @@ func TestChatUnhandled500WithoutSecureHeaders(t *testing.T) {
 		"CHAT_KEY":   "k",
 	}
 	web := fstest.MapFS{
-		"app/chat.html": &fstest.MapFile{Data: []byte("<!doctype html><title>chat</title>")},
-		"app/client.js": &fstest.MapFile{Data: []byte("console.log(1)")},
+		"web/chat.html": &fstest.MapFile{Data: []byte("<!doctype html><title>chat</title>")},
+		"web/client.js": &fstest.MapFile{Data: []byte("console.log(1)")},
 	}
 	handler, err := NewChat(Config{
 		Env:      func(key string) string { return env[key] },

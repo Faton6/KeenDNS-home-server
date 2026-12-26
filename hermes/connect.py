@@ -34,7 +34,7 @@ def connect(url,home):
     os.replace(out.name,config)
     for name in ("SKILL.md","scripts/submit.py"):
         shutil.copyfile(root/"study-coach"/name,target/name)
-    shutil.copyfile(root.parent/"hub"/"coursekit.py",target/"scripts"/"coursekit.py")
+    shutil.copyfile(root/"study-coach"/"scripts"/"coursekit.py",target/"scripts"/"coursekit.py")
     print("Hermes → viblearn: привязка выполнена. Начните новый диалог в Hermes.")
 
 if __name__=="__main__":

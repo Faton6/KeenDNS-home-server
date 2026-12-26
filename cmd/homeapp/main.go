@@ -87,8 +87,8 @@ func parseArgs(args []string) (serverConfig, error) {
 
 // newHandler собирает обработчик подкоманды. Внешние адреса — продовые
 // дефолты internal/homeapp (тесты пакета подменяют их через BaseURLs);
-// статика chat/orbit-ui — встроенные app/chat.html, app/client.js,
-// app/orbit.html, app/orbit.js из homeappassets.FS.
+// статика chat/orbit-ui — встроенные web/chat.html, web/client.js,
+// web/orbit.html, web/orbit.js из homeappassets.FS.
 func newHandler(cfg serverConfig, getenv func(string) string) (http.Handler, error) {
 	if getenv == nil {
 		getenv = os.Getenv

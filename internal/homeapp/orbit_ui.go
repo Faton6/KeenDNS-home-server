@@ -1,6 +1,6 @@
 package homeapp
 
-// Приложение `homeapp orbit-ui` — порт homeapp/app/orbit_ui.py: полная
+// Приложение `homeapp orbit-ui` — порт orbit_ui.py из homeapp/app: полная
 // панель Orbit за сессией владельца Homarr (iframe на приватной доске).
 // Маршруты FastAPI: GET / (HTML, за владельцем), GET /client.js (без
 // авторизации), GET /api/state, GET /api/qr/{uid}, POST /api/change.
@@ -60,17 +60,17 @@ type orbitUI struct {
 
 // NewOrbitUI собирает обработчик `homeapp orbit-ui`: GET /, GET /client.js,
 // GET /api/state, GET /api/qr/{uid}, POST /api/change. Статика — из
-// Config.Web ("app/orbit.html", "app/orbit.js"), внешние адреса — из
+// Config.Web ("web/orbit.html", "web/orbit.js"), внешние адреса — из
 // Config.BaseURLs ("board", "orbit") / env ORBIT_URL.
 func NewOrbitUI(cfg Config) (http.Handler, error) {
 	if cfg.Web == nil {
 		return nil, errors.New("homeapp: Config.Web не задан (статика orbit-ui)")
 	}
-	html, err := fs.ReadFile(cfg.Web, "app/orbit.html")
+	html, err := fs.ReadFile(cfg.Web, "web/orbit.html")
 	if err != nil {
 		return nil, fmt.Errorf("homeapp: orbit-ui: %w", err)
 	}
-	script, err := fs.ReadFile(cfg.Web, "app/orbit.js")
+	script, err := fs.ReadFile(cfg.Web, "web/orbit.js")
 	if err != nil {
 		return nil, fmt.Errorf("homeapp: orbit-ui: %w", err)
 	}

@@ -2,8 +2,6 @@
 import sys, os, json, hashlib, base64, urllib.request, urllib.error
 from pathlib import Path
 from urllib.parse import urlparse
-if not Path(__file__).with_name("coursekit.py").exists():
-    sys.path.append(str(Path(__file__).resolve().parents[3]/"hub"))
 from coursekit import bundle,outline,lesson,repository,text
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

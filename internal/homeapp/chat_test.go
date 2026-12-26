@@ -126,8 +126,8 @@ func newChatFixture(t *testing.T, overrides map[string]string) *chatFixture {
 	}
 	f.baseURLs = map[string]string{"board": board.URL, "hermes": hermes.URL}
 	web := fstest.MapFS{
-		"app/chat.html": &fstest.MapFile{Data: []byte(chatHTMLFixture)},
-		"app/client.js": &fstest.MapFile{Data: []byte(chatJSFixture)},
+		"web/chat.html": &fstest.MapFile{Data: []byte(chatHTMLFixture)},
+		"web/client.js": &fstest.MapFile{Data: []byte(chatJSFixture)},
 	}
 	handler, err := NewChat(Config{
 		Env:      func(key string) string { return f.env[key] },
@@ -1215,8 +1215,8 @@ func TestChatNewChatErrors(t *testing.T) {
 	if _, err := NewChat(Config{}); err == nil {
 		t.Fatal("NewChat без Config.Web должен вернуть ошибку")
 	}
-	partial := fstest.MapFS{"app/chat.html": &fstest.MapFile{Data: []byte(chatHTMLFixture)}}
+	partial := fstest.MapFS{"web/chat.html": &fstest.MapFile{Data: []byte(chatHTMLFixture)}}
 	if _, err := NewChat(Config{Web: partial}); err == nil {
-		t.Fatal("NewChat без app/client.js должен вернуть ошибку")
+		t.Fatal("NewChat без web/client.js должен вернуть ошибку")
 	}
 }

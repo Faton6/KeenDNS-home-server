@@ -44,3 +44,6 @@ __pycache__/
 
 # Локальные данные при запуске compose из deploy/homeapp (стек — из /media/debian/service_disk/homeapp)
 deploy/homeapp/appdata/
+
+# Собранные статические бинари (deploy/build-binaries.sh)
+/dist/
