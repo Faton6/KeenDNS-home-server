@@ -659,8 +659,92 @@ func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
+// decodeFloatLax — pydantic lax для float: JSON-число (не bool) либо строка
+// с числом («99.5», пробелы по краям допускаются); NaN/Inf отвергаются
+// (allow_inf_nan=False у cap).
+func decodeFloatLax(raw json.RawMessage) (float64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	}
+	// true/false и прочие нечисловые токены json.Unmarshal во float64 не примет.
+	if trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9') {
+		return 0, false
+	}
+	var f float64
+	if err := json.Unmarshal(trimmed, &f); err != nil {
+		return 0, false
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+// decodeIntLax — pydantic lax для int: целое JSON-число или целочисленный
+// JSON-float (2.0 → 2), строка с целым («1», «1.0») или целочисленным float
+// («2.0» → 2); bool и дробные (1.5, «1.5») отвергаются.
+func decodeIntLax(raw json.RawMessage) (int, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
+	}
+	intFromFloat := func(f float64) (int, bool) {
+		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+			return 0, false
+		}
+		// 2^63 не представимо как int64, поэтому верхняя граница строгая.
+		if f < -9223372036854775808.0 || f >= 9223372036854775808.0 {
+			return 0, false
+		}
+		return int(f), true
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return 0, false
+		}
+		s = strings.TrimSpace(s)
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return int(n), true
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		return intFromFloat(f)
+	}
+	if trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9') {
+		return 0, false
+	}
+	if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {
+		return int(n), true
+	}
+	var num json.Number
+	if err := json.Unmarshal(trimmed, &num); err != nil {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(num.String(), 64)
+	if err != nil {
+		return 0, false
+	}
+	return intFromFloat(f)
+}
+
 // decodeChange разбирает тело Change: лишние поля игнорируются, отсутствующие
-// получают дефолты pydantic; null/типы/границы — 422.
+// получают дефолты pydantic; null/типы/границы — 422. Числовые поля
+// принимают строки (pydantic lax; FormData в index.html шлёт их строками).
 func decodeChange(r io.Reader) (change, bool) {
 	x := change{Mode: "auto", Priority: 1, Services: []string{}, Domains: []string{}}
 	var fields map[string]json.RawMessage
@@ -682,11 +766,8 @@ func decodeChange(r io.Reader) (change, bool) {
 		if !ok {
 			return true
 		}
-		if isJSONNull(raw) {
-			return false
-		}
-		var n int
-		if err := json.Unmarshal(raw, &n); err != nil {
+		n, valid := decodeIntLax(raw)
+		if !valid {
 			return false
 		}
 		*dst = n
@@ -713,27 +794,15 @@ func decodeChange(r io.Reader) (change, bool) {
 		return change{}, false
 	}
 	if raw, ok := fields["cap"]; ok {
-		if isJSONNull(raw) {
-			return change{}, false
-		}
-		var capVal float64
-		if err := json.Unmarshal(raw, &capVal); err != nil {
-			return change{}, false
-		}
-		if math.IsNaN(capVal) || math.IsInf(capVal, 0) || capVal < 0 || capVal > changeMaxCap {
+		capVal, valid := decodeFloatLax(raw)
+		if !valid || capVal < 0 || capVal > changeMaxCap {
 			return change{}, false
 		}
 		x.Cap = capVal
 	}
 	if raw, ok := fields["priority"]; ok {
-		if isJSONNull(raw) {
-			return change{}, false
-		}
-		var pr int
-		if err := json.Unmarshal(raw, &pr); err != nil {
-			return change{}, false
-		}
-		if pr < changeMinPriority || pr > changeMaxPriority {
+		pr, valid := decodeIntLax(raw)
+		if !valid || pr < changeMinPriority || pr > changeMaxPriority {
 			return change{}, false
 		}
 		x.Priority = pr
