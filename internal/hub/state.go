@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -400,10 +401,48 @@ func pyLen(v any) (int, error) {
 	}
 }
 
-// pyInt — int(str) для параметров query: пробелы и '_' как разделители.
+// pyInt — int(str) для параметров query и строк из JSON: пробелы по краям,
+// необязательный знак, десятичные ASCII-цифры; '_' допустим только одиночным
+// разделителем между цифрами (int("_1") и int("1__0") в Python — ValueError).
 func pyInt(s string) (int64, error) {
-	s = strings.ReplaceAll(strings.TrimSpace(s), "_", "")
-	return strconv.ParseInt(s, 10, 64)
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, errBadRequest
+	}
+	i := 0
+	negative := false
+	if s[0] == '+' || s[0] == '-' {
+		negative = s[0] == '-'
+		i++
+		if i == len(s) {
+			return 0, errBadRequest
+		}
+	}
+	var digits strings.Builder
+	prevDigit := false
+	for ; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			digits.WriteByte(c)
+			prevDigit = true
+		case c == '_':
+			if !prevDigit || i == len(s)-1 {
+				return 0, errBadRequest
+			}
+			prevDigit = false
+		default:
+			return 0, errBadRequest
+		}
+	}
+	if digits.Len() == 0 || !prevDigit {
+		return 0, errBadRequest
+	}
+	number := digits.String()
+	if negative {
+		number = "-" + number
+	}
+	return strconv.ParseInt(number, 10, 64)
 }
 
 // setting — j.setting(c, name, default): значение settings JSON или default.
@@ -549,9 +588,30 @@ func nullInt(v sql.NullInt64) any {
 	return nil
 }
 
+// pyFloat — float64 в JSON как float в Python: целозначное значение пишется
+// с дробной частью («1.0», а не «1»), чтобы не терять тип float (json.loads
+// в Python различает int и float).
+type pyFloat float64
+
+func (f pyFloat) MarshalJSON() ([]byte, error) {
+	v := float64(f)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return jsonx.Marshal(nil)
+	}
+	abs := math.Abs(v)
+	if abs == 0 || (abs >= 1e-4 && abs < 1e16) {
+		text := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0"
+		}
+		return []byte(text), nil
+	}
+	return []byte(strconv.FormatFloat(v, 'g', -1, 64)), nil
+}
+
 func nullFloat(v sql.NullFloat64) any {
 	if v.Valid {
-		return v.Float64
+		return pyFloat(v.Float64)
 	}
 	return nil
 }
