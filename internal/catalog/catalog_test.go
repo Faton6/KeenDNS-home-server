@@ -597,6 +597,35 @@ func installBody(p plan, mutate func(o *orderedObj)) any {
 	return o
 }
 
+// TestSnapshotDefaultDNSFromID — default dns в snapshot(): catalog.py берёт
+// имя из ключа APPS/LOCAL (id) — f"{name}.{ZONE}", а не display name.
+// Сверка T31 поймала: Go подставлял item["name"] (Vaultwarden/OmniRoute
+// вместо vaultwarden/omni).
+func TestSnapshotDefaultDNSFromID(t *testing.T) {
+	fake := newFakeRun()
+	fake.appsJSON = `{"apps": [{"id": "vaultwarden", "name": "Vaultwarden", "category": "Security", "port": 8222, "inputs": []}]}`
+	fake.ssOut = testSSOut + "LISTEN 0 1 [::]:20128 [::]:*\n"
+	svc, err := New(Config{Run: fake, Home: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	svc.bindPort = func(int) error { return nil }
+	snap, err := svc.snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if got := rowByID(t, snap, "vaultwarden").DNS; got != "vaultwarden."+zone {
+		t.Errorf("vaultwarden.dns = %v, ожидалось vaultwarden.%s (id, не display name)", got, zone)
+	}
+	omni := rowByID(t, snap, "omni")
+	if omni.DNS != "omni."+zone {
+		t.Errorf("omni.dns = %v, ожидалось omni.%s", omni.DNS, zone)
+	}
+	if omni.Name != "OmniRoute" {
+		t.Errorf("omni.name = %q, ожидалось OmniRoute", omni.Name)
+	}
+}
+
 // TestReplayExpiryAndChanges — test_replay_expiry_and_changes: план привязан к
 // id/port, требует confirm=True, живёт 300 с, используется один раз; изменившиеся
 // условия (warnings doctor) → отказ.
@@ -634,6 +663,36 @@ func TestReplayExpiryAndChanges(t *testing.T) {
 	_, err = svc.operation("/install", installBody(p, nil))
 	if msg := rejectedMessage(t, err); msg != testChanged {
 		t.Errorf("изменившиеся условия: %q, ожидалось %q", msg, testChanged)
+	}
+}
+
+// TestPlanClearsPendingOnBadBody — catalog.py очищает PLANS до чтения
+// body["id"]/body["port"]: неудачный /plan (не объект, без id или port)
+// сбрасывает прежний pending-план, это видно в snapshot().plan.
+func TestPlanClearsPendingOnBadBody(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"не объект", `[]`},
+		{"без id", `{"port": 12586}`},
+		{"без port", `{"id": "ntfy"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newTestService(t)
+			_ = planFrom(t, svc)
+			if _, err := svc.operation("/plan", mustBody(t, tc.body)); err == nil {
+				t.Fatal("ожидалась ошибка /plan")
+			}
+			snap, err := svc.snapshot()
+			if err != nil {
+				t.Fatalf("snapshot: %v", err)
+			}
+			if snap.Plan != nil {
+				t.Errorf("snapshot().plan после неудачного /plan = %#v, ожидался nil (PLANS.clear() до чтения тела)", snap.Plan)
+			}
+		})
 	}
 }
 

@@ -35,9 +35,7 @@ const (
 	lanIP = "192.168.1.100"
 	zone  = "kesha6.netcraze.pro"
 
-	ssPath     = "/usr/bin/ss"
-	dockerPath = "/usr/bin/docker"
-	omniPort   = 20128
+	omniPort = 20128
 
 	invokeTimeout  = 30 * time.Second // invoke(*args, timeout=30) по умолчанию
 	doctorTimeout  = 40 * time.Second
@@ -46,11 +44,20 @@ const (
 )
 
 // selfHostCLI — путь к self-host (CLI из catalog.py). Переменная, а не
-// константа: main_test.go собирает бинарь с
+// константа: main_test.go и parity-сверка собирают бинарь с
 // -X github.com/Faton6/home-lab/internal/catalog.selfHostCLI=<шим>, чтобы
 // проверить сокет-активацию без /opt/home-catalog/self-host; в проде
 // значение остаётся прежним.
 var selfHostCLI = "/opt/home-catalog/self-host"
+
+// ssCLI/dockerCLI — пути к ss и docker из catalog.py (/usr/bin/ss,
+// /usr/bin/docker). Переменные, а не константы: в catalog.py пути абсолютные,
+// поэтому PATH-шимы не перехватывают вызовы; parity-сверка собирает бинарь с
+// -X ...ssCLI=<шим>/-X ...dockerCLI=<шим>, в проде значения прежние.
+var (
+	ssCLI     = "/usr/bin/ss"
+	dockerCLI = "/usr/bin/docker"
+)
 
 var (
 	// idRe — re.fullmatch(r"[a-z0-9][a-z0-9-]*", id) в catalog().
@@ -331,7 +338,7 @@ func (s *Service) manual(id string, item *orderedObj) (bool, error) {
 // listening — listening(): слушающиеся TCP-порты из `ss -H -ltn` на адресах
 // LAN, *, 0.0.0.0, [::]; ошибка ss → error («port inventory unavailable»).
 func (s *Service) listening() (map[int]bool, error) {
-	exit, stdout, _ := s.invoke(invokeTimeout, ssPath, "-H", "-ltn")
+	exit, stdout, _ := s.invoke(invokeTimeout, ssCLI, "-H", "-ltn")
 	if exit != 0 {
 		return nil, errors.New("port inventory unavailable")
 	}
@@ -450,7 +457,7 @@ func (s *Service) installed(bound map[int]bool) (map[string]installedApp, error)
 			}
 		}
 	}
-	exit, stdout, _ = s.invoke(invokeTimeout, dockerPath, "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Ports}}")
+	exit, stdout, _ = s.invoke(invokeTimeout, dockerCLI, "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Ports}}")
 	if exit != 0 {
 		return nil, errors.New("docker unavailable")
 	}
@@ -739,7 +746,9 @@ func (s *Service) snapshot() (snapshotResponse, error) {
 			}
 			entry = obj
 		}
-		var dns any = name + "." + zone
+		// catalog.py: f"{name}.{ZONE}" где name — ключ APPS/LOCAL (id), а не
+		// display name приложения (item["name"]).
+		var dns any = it.id + "." + zone
 		if v, ok := entry.get("dns"); ok {
 			dns = v
 		}
@@ -1084,6 +1093,10 @@ func (s *Service) operation(path string, body any) (any, error) {
 // startPlan — ветка /plan: PLANS.clear(), examine, revision = randbits(52),
 // план живёт 300 с. Вызывается под s.mu.
 func (s *Service) startPlan(body any) (any, error) {
+	// catalog.py: PLANS.clear() выполняется до чтения body["id"]/body["port"],
+	// поэтому даже неудачный /plan (не объект, без id/port) сбрасывает
+	// прежний pending-план.
+	s.clearPlansLocked()
 	obj, ok := asObj(body)
 	if !ok {
 		return nil, errPy("plan: тело не объект")
@@ -1096,7 +1109,6 @@ func (s *Service) startPlan(body any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.clearPlansLocked()
 	warnings, err := s.examine(idVal, portVal)
 	if err != nil {
 		return nil, err
