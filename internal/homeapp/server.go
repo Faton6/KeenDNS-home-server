@@ -208,6 +208,10 @@ func (j jsonErrors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ew.rewrite {
 		return
 	}
+	// ServeMux отдаёт 404/405 через http.Error: тот успевает выставить
+	// X-Content-Type-Options: nosniff (Content-Type перезапишет jsonx.Write).
+	// FastAPI/Starlette таких заголовков не шлёт — убираем (сверка T20).
+	w.Header().Del("X-Content-Type-Options")
 	detail := "Not Found"
 	if ew.status == http.StatusMethodNotAllowed {
 		detail = "Method Not Allowed"

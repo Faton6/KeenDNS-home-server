@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,6 +26,44 @@ const (
 	labTokenControl = "LAB_TOKEN_CONTROL"
 	labMaxInt       = 1<<63 - 1
 )
+
+// pyFloat — float64, который в JSON пишется как float Python (json.dumps):
+// всегда с дробной частью («100.0», «2.5», «10000000.0»), тогда как
+// encoding/json печатает целочисленные float без «.0» («100»). Поля-float
+// pydantic-моделей Orbit (cap/amount) в эталоне уходят наверх именно так
+// (model_dump → json.dumps); сверка T20 показала расхождение вида числа.
+// Диапазон полей — 0..1e7, поэтому 'f' без экспоненты совпадает с repr
+// Python; крошечные (<1e-4) значения в этих полях не встречаются.
+type pyFloat float64
+
+func (f pyFloat) MarshalJSON() ([]byte, error) {
+	value := float64(f)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil, fmt.Errorf("homeapp: pyFloat: не число (%v)", value)
+	}
+	text := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.ContainsAny(text, ".eE") {
+		text += ".0"
+	}
+	return []byte(text), nil
+}
+
+// pyFloatDefault — float-поле pydantic с дефолтом 0: пока поле не передано в
+// запросе, pydantic (validate_default=False) отдаёт в model_dump целое 0, а
+// переданное значение (даже 0) приводит к float. Поэтому незаданный Cap
+// уходит как 0, заданный — как «0.0»/«100.0» (сверка T20: lab/orbit/change,
+// providers, providers/{pid}/edit).
+type pyFloatDefault struct {
+	Set   bool
+	Value float64
+}
+
+func (f pyFloatDefault) MarshalJSON() ([]byte, error) {
+	if !f.Set {
+		return []byte("0"), nil
+	}
+	return pyFloat(f.Value).MarshalJSON()
+}
 
 var (
 	labActionPattern  = regexp.MustCompile(`^(start|stop|restart)$`)
@@ -211,7 +250,7 @@ type orbitChange struct {
 	Name       string              `json:"name"`
 	Data       string              `json:"data"`
 	Mode       string              `json:"mode"`
-	Cap        float64             `json:"cap"`
+	Cap        pyFloatDefault      `json:"cap"`
 	Priority   int64               `json:"priority"`
 	Services   []string            `json:"services"`
 	Domains    []string            `json:"domains"`
@@ -236,12 +275,12 @@ type orbitProvider struct {
 	Data     string
 	Mode     string
 	Priority int64
-	Cap      float64
+	Cap      pyFloatDefault
 }
 
 type orbitProviderEdit struct {
 	Priority int64
-	Cap      float64
+	Cap      pyFloatDefault
 }
 
 type orbitRules struct {
@@ -287,19 +326,19 @@ type orbitPIDPayload struct {
 }
 
 type orbitProviderPayload struct {
-	Action   string  `json:"action"`
-	Name     string  `json:"name"`
-	Data     string  `json:"data"`
-	Mode     string  `json:"mode"`
-	Priority int64   `json:"priority"`
-	Cap      float64 `json:"cap"`
+	Action   string         `json:"action"`
+	Name     string         `json:"name"`
+	Data     string         `json:"data"`
+	Mode     string         `json:"mode"`
+	Priority int64          `json:"priority"`
+	Cap      pyFloatDefault `json:"cap"`
 }
 
 type orbitProviderEditPayload struct {
-	Action   string  `json:"action"`
-	PID      int64   `json:"pid"`
-	Priority int64   `json:"priority"`
-	Cap      float64 `json:"cap"`
+	Action   string         `json:"action"`
+	PID      int64          `json:"pid"`
+	Priority int64          `json:"priority"`
+	Cap      pyFloatDefault `json:"cap"`
 }
 
 type orbitRulesPayload struct {
@@ -313,7 +352,7 @@ type orbitUsagePayload struct {
 	Action string  `json:"action"`
 	UID    int64   `json:"uid"`
 	PID    int64   `json:"pid"`
-	Cap    float64 `json:"cap"`
+	Cap    pyFloat `json:"cap"`
 }
 
 func parseOrbitChange(obj jsonObject) (orbitChange, bool) {
@@ -349,9 +388,12 @@ func parseOrbitChange(obj jsonObject) (orbitChange, bool) {
 		}
 		change.Mode = mode
 	}
-	if change.Cap, ok = obj.optNumber("cap", 0, 0, 1e7); !ok {
+	rawCap, ok := obj.optNumber("cap", 0, 0, 1e7)
+	if !ok {
 		return orbitChange{}, false
 	}
+	_, capSet := obj["cap"]
+	change.Cap = pyFloatDefault{Set: capSet, Value: rawCap}
 	if change.Priority, ok = obj.optInt("priority", 1, 1, 999); !ok {
 		return orbitChange{}, false
 	}
@@ -447,9 +489,12 @@ func parseOrbitProvider(obj jsonObject) (orbitProvider, bool) {
 	if provider.Priority, ok = obj.optInt("priority", 1, 1, 999); !ok {
 		return orbitProvider{}, false
 	}
-	if provider.Cap, ok = obj.optNumber("cap", 0, 0, 1e7); !ok {
+	providerCap, ok := obj.optNumber("cap", 0, 0, 1e7)
+	if !ok {
 		return orbitProvider{}, false
 	}
+	_, providerCapSet := obj["cap"]
+	provider.Cap = pyFloatDefault{Set: providerCapSet, Value: providerCap}
 	return provider, true
 }
 
@@ -462,9 +507,12 @@ func parseOrbitProviderEdit(obj jsonObject) (orbitProviderEdit, bool) {
 	if edit.Priority, ok = obj.optInt("priority", 1, 1, 999); !ok {
 		return orbitProviderEdit{}, false
 	}
-	if edit.Cap, ok = obj.optNumber("cap", 0, 0, 1e7); !ok {
+	editCap, ok := obj.optNumber("cap", 0, 0, 1e7)
+	if !ok {
 		return orbitProviderEdit{}, false
 	}
+	_, editCapSet := obj["cap"]
+	edit.Cap = pyFloatDefault{Set: editCapSet, Value: editCap}
 	return edit, true
 }
 
@@ -1155,6 +1203,6 @@ func (a *api) labOrbitUsage(w http.ResponseWriter, r *http.Request) *httpErr {
 	if !ok {
 		return invalidRequest()
 	}
-	payload := orbitUsagePayload{Action: "usage", UID: usage.UID, PID: usage.PID, Cap: usage.Amount}
+	payload := orbitUsagePayload{Action: "usage", UID: usage.UID, PID: usage.PID, Cap: pyFloat(usage.Amount)}
 	return a.labOrbitWrite(w, http.MethodPost, "/api", payload)
 }
