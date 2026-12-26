@@ -49,7 +49,7 @@ services:
     container_name: home-chat
     restart: unless-stopped
     network_mode: host
-    command: ["uvicorn", "app.chat:app", "--host", "192.168.1.100", "--port", "7576", "--no-access-log", "--no-proxy-headers"]
+    command: ["/app/homeapp","chat","--host","192.168.1.100","--port","7576"]
     env_file:
       - /etc/homeapp/chat.env
     read_only: true
@@ -93,7 +93,7 @@ services:
     container_name: home-orbit-ui
     restart: unless-stopped
     network_mode: host
-    command: ["uvicorn", "app.orbit_ui:app", "--host", "192.168.1.100", "--port", "7577", "--no-access-log", "--no-proxy-headers"]
+    command: ["/app/homeapp","orbit-ui","--host","192.168.1.100","--port","7577"]
     env_file:
       - /etc/homeapp/orbitui.env
     read_only: true
