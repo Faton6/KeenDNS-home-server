@@ -216,6 +216,26 @@ func (f *fixjobsFixture) waitAuditLines(t *testing.T, want int) []string {
 	}
 }
 
+// waitFixDone ждёт завершения фонового fixWatch: fix-задание терминально,
+// fix_active=false, а итоговая audit-строка уже записана (fixWatch пишет её
+// после сохранения updates.json), поэтому горутина не тронет STATE_DIR после
+// возврата теста.
+func (f *fixjobsFixture) waitFixDone(t *testing.T, auditLines int) {
+	t.Helper()
+	f.waitFor("fix terminal и fix_active=false", func() bool {
+		resp, body := f.get(t, "/updates/status")
+		mustStatus(t, resp, body, http.StatusOK)
+		doc := decodeBody(t, body)
+		if doc["fix_active"] != false {
+			return false
+		}
+		fix, _ := doc["fix"].(map[string]any)
+		state, _ := fix["state"].(string)
+		return isFixTerminalStatus(state)
+	})
+	f.waitAuditLines(t, auditLines)
+}
+
 func (f *fixjobsFixture) waitFor(what string, cond func() bool) {
 	f.t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -1011,7 +1031,7 @@ func TestFixContextVariants(t *testing.T) {
 		})
 		resp, body := f.post(t, "/updates/hub/fix", nil)
 		mustStatus(t, resp, body, http.StatusAccepted)
-		f.waitAuditLines(t, 2)
+		f.waitFixDone(t, 2)
 		want := wantFixPrompt("hub", "Контур · git + образ", "Последний запуск: state=failed exit=1 время=25.12 14:00")
 		if got := promptOf(t, hermes); got != want {
 			t.Errorf("prompt:\n got: %q\nwant: %q", got, want)
@@ -1058,6 +1078,9 @@ func TestFixContextVariants(t *testing.T) {
 			hub, _ := last["hub"].(map[string]any)
 			return hub != nil && hub["job"] == updateID
 		})
+		// Итоговая audit-строка update пишется после сохранения updates.json;
+		// ждём и её, и завершения fix-горутины, чтобы не гоняться с TempDir.
+		f.waitFixDone(t, 3)
 	})
 
 	t.Run("хвост последнего завершённого запуска", func(t *testing.T) {
@@ -1097,7 +1120,7 @@ func TestFixContextVariants(t *testing.T) {
 
 		resp, body = f.post(t, "/updates/hub/fix", nil)
 		mustStatus(t, resp, body, http.StatusAccepted)
-		f.waitAuditLines(t, 2)
+		f.waitFixDone(t, 3)
 		context := "Последний запуск: state=done exit=0 время=" + stampAt(f.clock.Now().Unix()) +
 			"\nХвост вывода:\n" + strings.Repeat("a", 700)
 		want := wantFixPrompt("hub", "Контур · git + образ", context)
