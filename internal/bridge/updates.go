@@ -227,7 +227,7 @@ func (s *Server) updateStart(target string) (int, any, error) {
 		Action:  "update/" + target,
 		Target:  target,
 		State:   "running",
-		Started: s.nowSec(),
+		Started: pyFloat(s.nowSec()),
 	}
 	s.jobsMu.Lock()
 	s.jobsSeq++
@@ -246,7 +246,7 @@ func (s *Server) updateWork(j *job, target, script string) {
 	code, out, errOut := s.run(updateRunTimeout, "sudo", "-n", script)
 	text := strings.TrimSpace(Sanitize(combineOutErr(out, errOut)))
 	tail := tailRunes(text, updateTailMax)
-	finished := s.nowSec()
+	finished := pyFloat(s.nowSec())
 	state := "done"
 	if code != 0 {
 		state = "failed"
@@ -263,7 +263,7 @@ func (s *Server) updateWork(j *job, target, script string) {
 		set("state", state).
 		set("exit", code).
 		set("time", finished).
-		set("text", stampFloat(finished)).
+		set("text", stampFloat(float64(finished))).
 		set("job", j.ID).
 		set("tail", tailRunes(tail, updateFileTailMax))
 	s.saveUpdatesLocked()
@@ -380,10 +380,10 @@ func (s *Server) fixContext(target string) string {
 	sort.SliceStable(done, func(i, k int) bool {
 		fi, fk := 0.0, 0.0
 		if done[i].Finished != nil {
-			fi = *done[i].Finished
+			fi = float64(*done[i].Finished)
 		}
 		if done[k].Finished != nil {
-			fk = *done[k].Finished
+			fk = float64(*done[k].Finished)
 		}
 		if fi != fk {
 			return fi < fk
@@ -430,11 +430,11 @@ func intPtrValue(p *int) any {
 	return *p
 }
 
-func stampFloatPtr(p *float64) string {
+func stampFloatPtr(p *pyFloat) string {
 	if p == nil {
 		return stampValue(nil)
 	}
-	return stampFloat(*p)
+	return stampFloat(float64(*p))
 }
 
 // fixPrompt — текст задания ИИ-воркеру (f-string из lab_bridge.py, дословно;
@@ -540,7 +540,7 @@ func (s *Server) fixStart(target string) (int, any, error) {
 		Target:  target,
 		RunID:   runID,
 		State:   "running",
-		Started: started,
+		Started: pyFloat(started),
 	}
 	s.jobsMu.Lock()
 	s.jobsSeq++
@@ -552,7 +552,7 @@ func (s *Server) fixStart(target string) (int, any, error) {
 		"target":  target,
 		"run_id":  runID,
 		"state":   "running",
-		"started": started,
+		"started": pyFloat(started),
 		"job":     jobID,
 	}
 	s.saveUpdatesLocked()
@@ -622,7 +622,7 @@ func (s *Server) fixWatch(j *job, target string, runID any, jobID string) {
 	if !terminated {
 		output = "timeout"
 	}
-	finished := s.nowSec()
+	finished := pyFloat(s.nowSec())
 	exit := 1
 	if final == "done" {
 		exit = 0

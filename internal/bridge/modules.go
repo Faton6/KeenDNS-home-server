@@ -155,7 +155,7 @@ type moduleRow struct {
 	Name          string   `json:"name"`
 	Title         string   `json:"title"`
 	Active        bool     `json:"active"`
-	Expires       *float64 `json:"expires"`
+	Expires       *pyFloat `json:"expires"`
 	Until         *string  `json:"until"`
 	Remaining     *int64   `json:"remaining"`
 	RemainingText string   `json:"remaining_text"`
@@ -193,8 +193,8 @@ func (s *Server) modulesStatus() modulesStatusResponse {
 		entry, hasExpiry := saved[item.Name]
 		if hasExpiry {
 			expires := entry.Expires
-			until := stampFloat(expires)
-			remaining := int64(expires - now)
+			until := stampFloat(float64(expires))
+			remaining := int64(float64(expires) - now)
 			row.Expires = &expires
 			row.Until = &until
 			row.Remaining = &remaining
@@ -264,7 +264,7 @@ func (s *Server) moduleSwitch(name, action string, hours, days int64) (int, any,
 	} else {
 		ttl := hours*3600 + days*86400
 		if ttl > 0 {
-			s.modules[name] = moduleEntry{Expires: now + float64(ttl), SetAt: now}
+			s.modules[name] = moduleEntry{Expires: pyFloat(now + float64(ttl)), SetAt: pyFloat(now)}
 		} else {
 			delete(s.modules, name)
 		}
@@ -339,7 +339,7 @@ func (s *Server) schedulerTick(ctx context.Context) {
 	s.modulesMu.Lock()
 	due := make([]string, 0)
 	for name, entry := range s.modules {
-		if entry.Expires <= now {
+		if float64(entry.Expires) <= now {
 			due = append(due, name)
 		}
 	}
@@ -361,7 +361,7 @@ func (s *Server) expireModule(name string) {
 	defer s.moduleActionMu.Unlock()
 	s.modulesMu.Lock()
 	entry, ok := s.modules[name]
-	if !ok || entry.Expires == 0 || entry.Expires > s.nowSec() {
+	if !ok || entry.Expires == 0 || float64(entry.Expires) > s.nowSec() {
 		s.modulesMu.Unlock()
 		return
 	}
@@ -370,7 +370,7 @@ func (s *Server) expireModule(name string) {
 	if code != 0 {
 		s.modulesMu.Lock()
 		if current, present := s.modules[name]; present {
-			current.Expires = s.nowSec() + moduleRetryDelay
+			current.Expires = pyFloat(s.nowSec() + moduleRetryDelay)
 			s.modules[name] = current
 			s.saveModulesLocked()
 		}
@@ -395,7 +395,7 @@ func (s *Server) expireModule(name string) {
 	}
 	s.modulesMu.Lock()
 	if current, present := s.modules[name]; present {
-		current.Expires = s.nowSec() + moduleRetryDelay
+		current.Expires = pyFloat(s.nowSec() + moduleRetryDelay)
 		s.modules[name] = current
 		s.saveModulesLocked()
 	}

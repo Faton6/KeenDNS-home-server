@@ -77,7 +77,7 @@ type weekbackupUnits struct {
 type weekbackupResponse struct {
 	Units           weekbackupUnits `json:"units"`
 	LastSuccess     string          `json:"last_success"`
-	AgeHours        *float64        `json:"age_hours"`
+	AgeHours        *pyFloat        `json:"age_hours"`
 	CloudConfigured bool            `json:"cloud_configured"`
 	CloudProvider   string          `json:"cloud_provider"`
 	CloudLastLine   string          `json:"cloud_last_line"`
@@ -201,14 +201,14 @@ func (s *Server) weekbackupState() (weekbackupResponse, error) {
 	}
 
 	last := "—"
-	var age *float64
+	var age *pyFloat
 	if text, ok := s.rootFile(wbLast); ok && strings.TrimSpace(text) != "" {
 		stripped := strings.TrimSpace(text)
 		lines := pySplitLines(stripped)
 		last = truncRunes(lines[0], 40)
 		if stamp, err := parseISO(last); err == nil {
 			hours := s.cfg.Now().UTC().Sub(stamp).Seconds() / 3600
-			rounded := pyRound(hours, 1)
+			rounded := pyFloat(pyRound(hours, 1))
 			age = &rounded
 		}
 	}
