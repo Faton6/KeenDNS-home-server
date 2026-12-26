@@ -217,6 +217,8 @@ func (a *App) respondError(w http.ResponseWriter, err error) {
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	body := orbitassets.IndexHTML
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// FileResponse Starlette отдаёт accept-ranges: bytes и для index.html.
+	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
@@ -473,11 +475,42 @@ type dashboardTargets struct {
 	IPs   []string `json:"ips"`
 }
 
+// pyFloat — float64 в JSON как float в Python (json.dumps(0.0) → "0.0"):
+// целозначное значение пишется с ".0", чтобы не терять вид числа int/float
+// (как internal/hub/state.go::pyFloat).
+type pyFloat float64
+
+func (f pyFloat) MarshalJSON() ([]byte, error) {
+	v := float64(f)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return []byte("null"), nil
+	}
+	abs := math.Abs(v)
+	if abs == 0 || (abs >= 1e-4 && abs < 1e16) {
+		text := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0"
+		}
+		return []byte(text), nil
+	}
+	return []byte(strconv.FormatFloat(v, 'g', -1, 64)), nil
+}
+
+// pyNumber — значение колонки SQLite в JSON: REAL (float64) как float Python
+// (с ".0" для целозначных), остальное (int64/bool/nil/строка) как есть —
+// так же динамически типизирует sqlite3 в Python.
+func pyNumber(v any) any {
+	if f, ok := v.(float64); ok {
+		return pyFloat(f)
+	}
+	return v
+}
+
 type providerInfo struct {
 	ID       int            `json:"id"`
 	Name     string         `json:"name"`
 	Priority int            `json:"priority"`
-	Cap      float64        `json:"cap"`
+	Cap      pyFloat        `json:"cap"`
 	Auto     bool           `json:"auto"`
 	Failed   any            `json:"failed"`
 	Checked  any            `json:"checked"`
@@ -486,13 +519,13 @@ type providerInfo struct {
 }
 
 type userInfo struct {
-	ID          int                `json:"id"`
-	Name        string             `json:"name"`
-	Link        string             `json:"link"`
-	Host        string             `json:"host"`
-	TrustedRef  any                `json:"trusted_ref"`
-	TrustedName any                `json:"trusted_name"`
-	Usage       map[string]float64 `json:"usage"`
+	ID          int            `json:"id"`
+	Name        string         `json:"name"`
+	Link        string         `json:"link"`
+	Host        string         `json:"host"`
+	TrustedRef  any            `json:"trusted_ref"`
+	TrustedName any            `json:"trusted_name"`
+	Usage       map[string]any `json:"usage"`
 }
 
 type trustedAccountInfo struct {
@@ -572,8 +605,8 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				counts[key] = len(list)
 			}
 			providersInfo = append(providersInfo, providerInfo{
-				ID: p.ID, Name: p.Name, Priority: p.Priority, Cap: p.LimitGB,
-				Auto: p.Source != "", Failed: p.Failed, Checked: p.Checked,
+				ID: p.ID, Name: p.Name, Priority: p.Priority, Cap: pyFloat(p.LimitGB),
+				Auto: p.Source != "", Failed: pyNumber(p.Failed), Checked: pyNumber(p.Checked),
 				Skipped: p.Skipped, Counts: counts,
 			})
 		}
@@ -602,9 +635,16 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			if hasAccount {
 				trustedName = account.Name
 			}
-			usage := make(map[string]float64, len(snap.providers))
+			// Как Python: значение из REAL-колонки — float (4.0), а отсутствие
+			// показания (usage.get(...,0)) — int 0.
+			usage := make(map[string]any, len(snap.providers))
 			for _, p := range snap.providers {
-				usage[strconv.Itoa(p.ID)] = snap.usage[[2]int{u.ID, p.ID}]
+				key := strconv.Itoa(p.ID)
+				if amount, ok := snap.usage[[2]int{u.ID, p.ID}]; ok {
+					usage[key] = pyFloat(amount)
+				} else {
+					usage[key] = 0
+				}
 			}
 			usersInfo = append(usersInfo, userInfo{
 				ID: u.ID, Name: u.Name, Link: a.base + "/sub/" + u.Token, Host: host,
