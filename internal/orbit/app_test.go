@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1115,6 +1116,115 @@ func TestAppValidation(t *testing.T) {
 		status, body := env.postRaw(t, raw)
 		if status != http.StatusOK || body["ok"] != true {
 			t.Errorf("raw %.80s = %d %v", raw, status, body)
+		}
+	}
+}
+
+// --------------------------------------------------------------------------
+// Change: pydantic-lax числовые поля (строки из FormData в index.html)
+
+func TestAppChangeLaxNumericStrings(t *testing.T) {
+	env := newAppEnv(t)
+	homeLink := env.user["home"].(string)
+
+	// Точная форма UI: Object.fromEntries(new FormData(form)) отправляет
+	// cap/priority строками ("0", "1"); action/pid добавляются в post().
+	status, body := env.post(t, map[string]any{
+		"name": "UI Provider", "data": homeLink, "mode": "home",
+		"cap": "0", "priority": "1", "action": "provider", "pid": 0,
+	})
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("provider со строковыми cap/priority: %d %v", status, body)
+	}
+	d := env.dashboard(t)
+	p := findProvider(t, d, "UI Provider")
+	if p["cap"] != float64(0) || intField(t, p, "priority") != 1 {
+		t.Errorf("provider = %v", p)
+	}
+	pid := intField(t, p, "id")
+
+	// edit из формы провайдера: в теле только cap/priority строками + action/pid.
+	status, body = env.postRaw(t, fmt.Sprintf(`{"cap":"99.5","priority":"2","action":"edit","pid":%d}`, pid))
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("edit со строковыми cap/priority: %d %v", status, body)
+	}
+	p = findProvider(t, env.dashboard(t), "UI Provider")
+	if p["cap"] != 99.5 || intField(t, p, "priority") != 2 {
+		t.Errorf("после edit = %v", p)
+	}
+	status, body = env.postRaw(t, fmt.Sprintf(`{"cap":"0","priority":"1","action":"edit","pid":%d}`, pid))
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("edit cap/priority строками 0/1: %d %v", status, body)
+	}
+	p = findProvider(t, env.dashboard(t), "UI Provider")
+	if p["cap"] != float64(0) || intField(t, p, "priority") != 1 {
+		t.Errorf("после edit 0/1 = %v", p)
+	}
+
+	// Ввод расхода из meter(): cap приходит строкой "3.5", uid/pid — числа.
+	status, body = env.post(t, map[string]any{"action": "user", "name": "UI User", "data": homeLink})
+	if status != http.StatusOK {
+		t.Fatalf("user: %d %v", status, body)
+	}
+	uid := env.users()[0].ID
+	status, body = env.post(t, map[string]any{"cap": "3.5", "uid": uid, "pid": pid, "action": "usage"})
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("usage cap строкой: %d %v", status, body)
+	}
+	d = env.dashboard(t)
+	if got := objectField(t, findUser(t, d, "UI User"), "usage")[strconv.Itoa(pid)]; got != 3.5 {
+		t.Errorf("usage = %v, ожидалось 3.5", got)
+	}
+
+	// uid/pid строками (pydantic lax: "1" и "1.0" → 1).
+	status, body = env.postRaw(t, fmt.Sprintf(`{"cap":"4.5","uid":"%d.0","pid":"%d.0","action":"usage"}`, uid, pid))
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("usage uid/pid строками: %d %v", status, body)
+	}
+	d = env.dashboard(t)
+	if got := objectField(t, findUser(t, d, "UI User"), "usage")[strconv.Itoa(pid)]; got != 4.5 {
+		t.Errorf("usage uid/pid строками = %v, ожидалось 4.5", got)
+	}
+	// Целочисленный JSON-float для int-полей: priority 2.0 → 2, pid 1.0 → 1.
+	status, body = env.postRaw(t, fmt.Sprintf(`{"action":"edit","pid":%d,"cap":1.0,"priority":2.0}`, pid))
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("edit priority=2.0: %d %v", status, body)
+	}
+	p = findProvider(t, env.dashboard(t), "UI Provider")
+	if p["cap"] != float64(1) || intField(t, p, "priority") != 2 {
+		t.Errorf("после edit 2.0 = %v", p)
+	}
+	status, body = env.postRaw(t, fmt.Sprintf(`{"action":"reset","pid":%d.0}`, pid))
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("reset pid=1.0: %d %v", status, body)
+	}
+
+	// Негативы: мусорные строки, bool, дробные для int, NaN/Inf, границы.
+	bad := map[string]string{
+		"cap строка не число":      `{"action":"provider","cap":"abc"}`,
+		"cap bool":                 `{"action":"provider","cap":true}`,
+		"cap строка NaN":           `{"action":"provider","cap":"NaN"}`,
+		"cap строка Inf":           `{"action":"provider","cap":"Inf"}`,
+		"cap строка отрицательный": `{"action":"provider","cap":"-0.1"}`,
+		"cap строка > 1e7":         `{"action":"provider","cap":"10000000.1"}`,
+		"priority дробная строка":  `{"action":"provider","priority":"1.5"}`,
+		"priority bool":            `{"action":"provider","priority":true}`,
+		"priority строка bool":     `{"action":"provider","priority":"true"}`,
+		"priority строка > 999":    `{"action":"provider","priority":"1000"}`,
+		"priority дробное число":   `{"action":"provider","priority":1.5}`,
+		"uid bool":                 `{"action":"user","uid":true}`,
+		"uid строка не число":      `{"action":"user","uid":"abc"}`,
+		"pid дробная строка":       `{"action":"refresh","pid":"1.5"}`,
+		"pid дробное число":        `{"action":"refresh","pid":1.5}`,
+	}
+	for name, raw := range bad {
+		status, body := env.postRaw(t, raw)
+		if status != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, ожидалось 422 (%v)", name, status, body)
+			continue
+		}
+		if detail, _ := body["detail"].(string); detail != "invalid request" {
+			t.Errorf("%s: detail = %v", name, body["detail"])
 		}
 	}
 }
