@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -37,6 +38,93 @@ import (
 // maxDownloadBytes — лимит загрузки оригинала из Immich (600*1024*1024 в
 // Python; пакетная переменная, чтобы тесты могли её уменьшить).
 var maxDownloadBytes int64 = 600 * 1024 * 1024
+
+// mediaReadTimeout — таймаут чтения оригинала: как timeout=100 в
+// requests(..., stream=True) — простой между порциями, а не общий дедлайн
+// запроса (пакетная переменная, чтобы тесты могли её уменьшить).
+var mediaReadTimeout = 100 * time.Second
+
+// errMediaReadTimeout — простой чтения оригинала дольше mediaReadTimeout.
+// Оборачивает context.DeadlineExceeded, поэтому transportPyErr относит его к
+// ReadTimeout (как requests.exceptions.ReadTimeout в Python).
+var errMediaReadTimeout = fmt.Errorf("hub: media read timeout: %w", context.DeadlineExceeded)
+
+// mediaIdleWatchdog — сторож простоя потокового чтения: если очередная
+// порция не пришла за idle, контекст запроса отменяется. В отличие от
+// http.Client.Timeout (общий дедлайн на весь запрос) таймер перезаводится
+// после каждого успешного чтения — семантика read timeout из requests.
+type mediaIdleWatchdog struct {
+	mu      sync.Mutex
+	idle    time.Duration
+	gen     int
+	expired bool
+	stopped bool
+	timer   *time.Timer
+	cancel  context.CancelFunc
+}
+
+func newMediaIdleWatchdog(idle time.Duration, cancel context.CancelFunc) *mediaIdleWatchdog {
+	w := &mediaIdleWatchdog{idle: idle, cancel: cancel}
+	w.arm()
+	return w
+}
+
+// arm перезаводит таймер простоя; срабатывание старого таймера (если оно
+// успело начаться до перезавода) игнорируется по номеру поколения.
+func (w *mediaIdleWatchdog) arm() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.expired || w.stopped {
+		return
+	}
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	w.gen++
+	gen := w.gen
+	w.timer = time.AfterFunc(w.idle, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.stopped || w.gen != gen {
+			return
+		}
+		w.expired = true
+		w.cancel()
+	})
+}
+
+func (w *mediaIdleWatchdog) reset() { w.arm() }
+
+func (w *mediaIdleWatchdog) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	w.gen++
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+}
+
+func (w *mediaIdleWatchdog) isExpired() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.expired
+}
+
+// idleTimeoutReader — тело ответа, перезаводящее idle-таймер после каждой
+// успешно прочитанной порции.
+type idleTimeoutReader struct {
+	reader io.Reader
+	reset  func()
+}
+
+func (r *idleTimeoutReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if n > 0 {
+		r.reset()
+	}
+	return n, err
+}
 
 // item — один кадр/ассет в выборке (dict из candidates в Python).
 type item map[string]any
@@ -668,7 +756,9 @@ func (a *App) thumb(ctx context.Context, src string) ([]byte, error) {
 
 // fetchOriginal — скачивание оригинала из Immich потоком с лимитом
 // maxDownloadBytes; status != 200 → ValueError("download"), превышение
-// лимита → ValueError("size").
+// лимита → ValueError("size"). Клиент без общего Timeout, а mediaReadTimeout
+// применяется как простой между порциями (как requests(..., timeout=100,
+// stream=True)): контекст запроса отменяет сторож простоя.
 func (a *App) fetchOriginal(ctx context.Context, it item, dstPath string) error {
 	idValue, has := it["id"]
 	if !has {
@@ -679,13 +769,22 @@ func (a *App) fetchOriginal(ctx context.Context, it item, dstPath string) error 
 		return typeErr("id")
 	}
 	rawurl := a.immichBase() + "/api/assets/" + id + "/original"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawurl, nil)
 	if err != nil {
 		return &pyErr{name: "InvalidURL", msg: err.Error(), cause: err}
 	}
 	req.Header.Set("x-api-key", a.env("IMMICH_KEY"))
-	resp, err := a.client(100*time.Second, false).Do(req)
+	client := *a.client(0, false)
+	client.Timeout = 0
+	watchdog := newMediaIdleWatchdog(mediaReadTimeout, cancel)
+	defer watchdog.stop()
+	resp, err := client.Do(req)
 	if err != nil {
+		if watchdog.isExpired() {
+			return transportPyErr(errMediaReadTimeout)
+		}
 		return transportPyErr(err)
 	}
 	defer resp.Body.Close()
@@ -697,10 +796,11 @@ func (a *App) fetchOriginal(ctx context.Context, it item, dstPath string) error 
 		return err
 	}
 	defer file.Close()
+	body := &idleTimeoutReader{reader: resp.Body, reset: watchdog.reset}
 	buf := make([]byte, 262144)
 	var written int64
 	for {
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := body.Read(buf)
 		if n > 0 {
 			if written+int64(n) > maxDownloadBytes {
 				return valueErr("size")
@@ -714,6 +814,9 @@ func (a *App) fetchOriginal(ctx context.Context, it item, dstPath string) error 
 			break
 		}
 		if readErr != nil {
+			if watchdog.isExpired() {
+				return transportPyErr(errMediaReadTimeout)
+			}
 			return transportPyErr(readErr)
 		}
 	}
