@@ -1,5 +1,16 @@
-FROM homeapp/py:1
-COPY app /app/app
-ENV PYTHONPATH=/app
+FROM golang:1.26-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd internal homeapp ./
+RUN CGO_ENABLED=0 go build -o /out/homeapp ./cmd/homeapp
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001:10001
+WORKDIR /app
+COPY --from=build /out/homeapp /app/homeapp
 EXPOSE 8080
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+CMD ["/app/homeapp","api"]
