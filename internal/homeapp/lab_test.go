@@ -1181,7 +1181,9 @@ func TestOrbitUsageEndpoint(t *testing.T) {
 	if r := f.post("/lab/orbit/usage", `{"uid":1,"pid":2,"amount":5}`, ""); r.status != 200 {
 		t.Fatalf("POST usage int amount = %d %s", r.status, r.body)
 	}
-	assertCallJSON(t, orbit.snapshot()[1], `{"action":"usage","uid":1,"pid":2,"cap":5}`)
+	// amount — float-поле pydantic: целое 5 приводится к 5.0 (как в эталоне,
+	// сверка T20), поэтому на проводе «cap»: 5.0.
+	assertCallJSON(t, orbit.snapshot()[1], `{"action":"usage","uid":1,"pid":2,"cap":5.0}`)
 	if r := f.post("/lab/orbit/usage", `{"uid":1,"pid":2,"amount":1000000}`, ""); r.status != 200 {
 		t.Fatalf("POST usage max amount = %d %s", r.status, r.body)
 	}

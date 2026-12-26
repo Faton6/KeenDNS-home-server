@@ -222,7 +222,13 @@ func fastapiPhrase(status int) string {
 
 func writeChatError(w http.ResponseWriter, e *chatError) {
 	if e.status == http.StatusInternalServerError && e.detail == nil {
-		// Необработанное исключение: FastAPI/Starlette — 500 текстом.
+		// Необработанное исключение: FastAPI/Starlette — 500 текстом, причём
+		// ServerErrorMiddleware снаружи secure-middleware: secure-заголовков
+		// у такого 500 нет (как в orbit_ui.py; сверка T20).
+		header := w.Header()
+		header.Del("Cache-Control")
+		header.Del("Referrer-Policy")
+		header.Del("Content-Security-Policy")
 		writePlain(w, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
@@ -659,48 +665,17 @@ func decodeJSONValue(raw []byte) (any, *validationError) {
 	return value, nil
 }
 
-// jsonInvalid — ошибка json_invalid: позиция и сообщение в духе json.loads
-// (Go SyntaxError.Offset — 1-based байт символа, как pos в Python).
-func jsonInvalid(raw []byte, err error) *validationError {
-	pos := len(raw)
-	message := "Expecting value"
-	var syntax *json.SyntaxError
-	switch {
-	case errors.As(err, &syntax):
-		pos = int(syntax.Offset) - 1
-		message = pyJSONError(syntax.Error())
-	case errors.Is(err, errTrailingJSON):
-		message = "Extra data"
-	}
-	if pos < 0 {
-		pos = 0
-	}
-	if pos > len(raw) {
-		pos = len(raw)
-	}
+// jsonInvalid — ошибка json_invalid: позиция и сообщение как у json.loads
+// (CPython 3.14, см. pyjsonerr.go — их отдают loc ["body", pos] и ctx.error
+// в FastAPI). Сканер включается только на пути синтаксической ошибки.
+func jsonInvalid(raw []byte, _ error) *validationError {
+	pos, message := pyJSONSyntaxError(raw)
 	return &validationError{
 		Type:  "json_invalid",
 		Loc:   []any{"body", pos},
 		Msg:   "JSON decode error",
 		Input: json.RawMessage("{}"),
 		Ctx:   map[string]any{"error": message},
-	}
-}
-
-// pyJSONError — сообщение json.loads по тексту ошибки encoding/json.
-func pyJSONError(message string) string {
-	switch {
-	case strings.Contains(message, "looking for beginning of object key string"):
-		return "Expecting property name enclosed in double quotes"
-	case strings.Contains(message, "after object key"):
-		return "Expecting ':' delimiter"
-	case strings.Contains(message, "after object key:value pair"),
-		strings.Contains(message, "after array element"):
-		return "Expecting ',' delimiter"
-	case strings.Contains(message, "after top-level value"):
-		return "Extra data"
-	default:
-		return "Expecting value"
 	}
 }
 
