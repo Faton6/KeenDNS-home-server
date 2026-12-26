@@ -28,15 +28,21 @@ import (
 const maxJobs = 150
 
 // job — задание в /jobs/{id}; поля и порядок ключей как в словаре Python:
-// id, action, state, started, exit, затем finished и error (только после
-// завершения). Task 28 добавит kind/target/run_id/tail/output.
+// id, [kind], action, [target], [run_id], state, started, exit, затем
+// finished и [tail]/[output]/[error] (только после завершения; kind/… —
+// задания updates/fix из Task 28).
 type job struct {
 	ID       string   `json:"id"`
+	Kind     string   `json:"kind,omitempty"`
 	Action   string   `json:"action"`
+	Target   string   `json:"target,omitempty"`
+	RunID    any      `json:"run_id,omitempty"`
 	State    string   `json:"state"`
 	Started  float64  `json:"started"`
 	Exit     *int     `json:"exit"`
 	Finished *float64 `json:"finished,omitempty"`
+	Tail     *string  `json:"tail,omitempty"`
+	Output   *string  `json:"output,omitempty"`
 	Error    string   `json:"error,omitempty"`
 
 	// seq — порядок добавления: pruneJobs сортирует по started, а для равных
@@ -217,8 +223,8 @@ func (o *ordered) MarshalJSON() ([]byte, error) {
 }
 
 // updatesState — содержимое STATE_DIR/updates.json:
-// {"last": {цель: {...}}, "fix": {...}|null} (load_updates). Маршруты
-// /updates/* и save_updates — Task 28.
+// {"last": {цель: {...}}, "fix": {...}|null} (load_updates); запись —
+// saveUpdatesLocked (updates.go).
 type updatesState struct {
 	last map[string]any
 	fix  map[string]any
@@ -535,10 +541,31 @@ func truncRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// tailRunes — s[-n:] по символам (отрицательный срез Python: если символов
+// меньше n — вся строка).
+func tailRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[len(runes)-n:])
+}
+
+// combineOutErr — (out or "") + ("\n" + err if err else "").
+func combineOutErr(out, errOut string) string {
+	if errOut == "" {
+		return out
+	}
+	return out + "\n" + errOut
+}
+
 // StartScheduler запускает фоновый планировщик модулей (Python
-// module_scheduler): раз в Tick (default 10 с) вызывает schedulerTick и
-// завершается по отмене ctx. Как daemon-поток в Python — возвращает
-// управление сразу.
+// module_scheduler): раз в Tick (default 10 с) вызывает schedulerTick
+// (modules.go: выключение модулей с истёкшим сроком) и завершается по
+// отмене ctx. Как daemon-поток в Python — возвращает управление сразу.
 func (s *Server) StartScheduler(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(s.tick)
@@ -553,8 +580,3 @@ func (s *Server) StartScheduler(ctx context.Context) {
 		}
 	}()
 }
-
-// schedulerTick — один шаг планировщика: в Python module_scheduler раз в
-// 10 с выключает модули с истёкшим сроком. Реализация — Task 28 (modules);
-// в Task 25 хук пустой.
-func (s *Server) schedulerTick(ctx context.Context) {}
