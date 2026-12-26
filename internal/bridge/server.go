@@ -8,8 +8,9 @@ package bridge
 // Task 25: /health, /disk, /services/status, /hermes/status|profiles|logs,
 // /jobs/{id}, POST /hermes/{start|stop|restart}. Task 26: /omniroute/status|
 // errors|new-key, POST /omniroute/{start|stop|restart}, /omniroute/keys и
-// /omniroute/keys/{id}. Маршруты local-ai, weekbackup, network (Task 27),
-// updates и modules (Task 28) — подключаются в switch ниже.
+// /omniroute/keys/{id}. Task 27: /host/local-ai/status, /weekbackup/status|
+// logs, /network/status, POST /weekbackup/{local|cloud|verify}, /wol/local-ai.
+// Маршруты updates и modules (Task 28) — подключаются в switch ниже.
 
 import (
 	"crypto/hmac"
@@ -57,6 +58,17 @@ type Server struct {
 	newKeyMu      sync.Mutex
 	newKeyValue   any
 	newKeyExpires float64
+
+	// Local-AI / WoL (Task 27): настройки LOCAL_AI_* и окно пробуждения
+	// (local_ai = {"polling_until", "until", "started"} в Python).
+	localAI             localAIConfig
+	localAIMu           sync.Mutex
+	localAIPollingUntil float64
+	localAIUntil        float64
+
+	// network_state (Task 27): предыдущий замер /proc/net/dev (net_prev).
+	netMu   sync.Mutex
+	netPrev netSample
 }
 
 // Handler возвращает HTTP-обработчик lab-bridge.
@@ -196,9 +208,6 @@ func (s *Server) serveGet(w http.ResponseWriter, r *http.Request) error {
 		}
 		s.reply(w, http.StatusOK, res)
 	// Task 26: /omniroute/status, /omniroute/errors, /omniroute/new-key.
-	// Task 27: /host/local-ai/status, /weekbackup/status, /weekbackup/logs,
-	// /network/status.
-	// Task 28: /updates/status, /modules/status.
 	case path == "/omniroute/status":
 		res, err := s.omniStatus()
 		if err != nil {
@@ -213,6 +222,33 @@ func (s *Server) serveGet(w http.ResponseWriter, r *http.Request) error {
 		s.reply(w, http.StatusOK, res)
 	case path == "/omniroute/new-key":
 		s.reply(w, http.StatusOK, s.omniNewKey())
+	// Task 27: /host/local-ai/status, /weekbackup/status, /weekbackup/logs,
+	// /network/status.
+	case path == "/host/local-ai/status":
+		res, err := s.localAIStatus()
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	case path == "/weekbackup/status":
+		res, err := s.weekbackupState()
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	case path == "/weekbackup/logs":
+		res, err := s.weekbackupLogs(r.URL.Query().Get("tail"))
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	case path == "/network/status":
+		res, err := s.networkState()
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusOK, res)
+	// Task 28: /updates/status, /modules/status.
 	case strings.HasPrefix(path, "/jobs/"):
 		j, ok := s.jobSnapshot(path[len("/jobs/"):])
 		if !ok {
@@ -280,8 +316,6 @@ func (s *Server) servePost(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// Task 26: /omniroute/{start|stop|restart}, /omniroute/keys[/{id}].
-	// Task 27: /weekbackup/{local|cloud|verify}, /wol/local-ai.
-	// Task 28: /updates/{target}[/fix], /modules/{name}/{on|off}.
 	if len(parts) == 2 && parts[0] == "omniroute" &&
 		(parts[1] == "start" || parts[1] == "stop" || parts[1] == "restart") {
 		j, err := s.startAction(omniUnit, parts[1])
@@ -304,6 +338,28 @@ func (s *Server) servePost(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		s.reply(w, status, body)
+		return nil
+	}
+	// Task 27: /weekbackup/{local|cloud|verify}.
+	if len(parts) == 2 && parts[0] == "weekbackup" &&
+		(parts[1] == "local" || parts[1] == "cloud" || parts[1] == "verify") {
+		unit := map[string]string{"local": wbLocal, "cloud": wbCloud, "verify": wbVerify}[parts[1]]
+		j, err := s.startAction(unit, "start")
+		if err != nil {
+			return err
+		}
+		s.reply(w, http.StatusAccepted, actionResponse{JobID: j.ID, State: j.State, Action: j.Action})
+		return nil
+	}
+	// Task 28: /updates/{target}[/fix], /modules/{name}/{on|off}.
+	// Task 27: /wol/local-ai (последним, как в Python _post).
+	if path == "/wol/local-ai" {
+		if !localAIMACRe.MatchString(s.localAI.MAC) {
+			s.reply(w, http.StatusBadRequest, errBody("MAC не задан"))
+			return nil
+		}
+		status, body := s.wolStart()
 		s.reply(w, status, body)
 		return nil
 	}
