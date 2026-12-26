@@ -2,7 +2,9 @@ FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY cmd internal hub ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY hub ./hub
 RUN CGO_ENABLED=0 go build -o /out/hub ./cmd/hub
 
 FROM debian:bookworm-slim
