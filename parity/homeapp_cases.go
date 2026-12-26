@@ -7,7 +7,7 @@ package parity
 //     заданий (все состояния, кириллица, лимиты, null/числа в data);
 //   - apiCases — матрица /studio/*, /calendar (негатив), /lab/*;
 //   - ideasCases — матрица /studio/ideas (created нормализуется в тесте);
-//   - chatCases, orbitCases — матрицы chat и orbit-ui;
+//   - chatCases, orbitUICases — матрицы chat и orbit-ui;
 //   - readOnlyCases, unreachableCases — отдельные пары серверов с env
 //     HOMEAPP_OWNER_WRITES=0 и недоступными апстримами.
 //
@@ -1144,7 +1144,7 @@ func orbitPostHeaders(origin, xHomeOrbit, cookie string) map[string]string {
 	return headers
 }
 
-func orbitCases() []Case {
+func orbitUICases() []Case {
 	var cases []Case
 	add := func(c Case) {
 		cases = append(cases, c)

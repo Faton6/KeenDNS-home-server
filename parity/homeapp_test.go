@@ -1087,7 +1087,7 @@ func TestOrbitUIParity(t *testing.T) {
 		anchorOrbitUI(t, client, s, refs)
 	})
 
-	cases := orbitCases()
+	cases := orbitUICases()
 	t.Logf("homeapp orbit-ui: %d кейсов Compare", len(cases))
 	Compare(t, pyServer, goServer, cases, map[string][]string{})
 
