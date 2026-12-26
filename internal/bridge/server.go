@@ -10,7 +10,8 @@ package bridge
 // errors|new-key, POST /omniroute/{start|stop|restart}, /omniroute/keys и
 // /omniroute/keys/{id}. Task 27: /host/local-ai/status, /weekbackup/status|
 // logs, /network/status, POST /weekbackup/{local|cloud|verify}, /wol/local-ai.
-// Маршруты updates и modules (Task 28) — подключаются в switch ниже.
+// Task 28: /updates/status, /modules/status, POST /updates/{target}[/fix],
+// POST /modules/{name}/{on|off}.
 
 import (
 	"crypto/hmac"
@@ -54,6 +55,20 @@ type Server struct {
 	// OmniRoute-адаптер (Task 26): базовый адрес, сессия и одноразовый ключ.
 	omniURL string
 	omni    omniState
+
+	// Updates и ИИ-воркер (Task 28): Hermes gateway, каталог скриптов,
+	// периоды опроса/ожидания.
+	hermesURL        string
+	hermesFixKey     string
+	hermesFixProfile string
+	updatesDir       string
+	fixPoll          time.Duration
+	fixTimeout       time.Duration
+	moduleWait       time.Duration
+
+	// moduleActionMu — module_action_lock: сериализует module.sh и шаги
+	// планировщика (module_switch/module_scheduler в Python).
+	moduleActionMu sync.Mutex
 
 	newKeyMu      sync.Mutex
 	newKeyValue   any
@@ -249,6 +264,10 @@ func (s *Server) serveGet(w http.ResponseWriter, r *http.Request) error {
 		}
 		s.reply(w, http.StatusOK, res)
 	// Task 28: /updates/status, /modules/status.
+	case path == "/updates/status":
+		s.reply(w, http.StatusOK, s.updatesStatus())
+	case path == "/modules/status":
+		s.reply(w, http.StatusOK, s.modulesStatus())
 	case strings.HasPrefix(path, "/jobs/"):
 		j, ok := s.jobSnapshot(path[len("/jobs/"):])
 		if !ok {
@@ -353,6 +372,30 @@ func (s *Server) servePost(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// Task 28: /updates/{target}[/fix], /modules/{name}/{on|off}.
+	if len(parts) == 2 && parts[0] == "updates" && isUpdateTarget(parts[1]) {
+		status, body, err := s.updateStart(parts[1])
+		if err != nil {
+			return err
+		}
+		s.reply(w, status, body)
+		return nil
+	}
+	if len(parts) == 3 && parts[0] == "updates" && parts[2] == "fix" && isUpdateTarget(parts[1]) {
+		status, body, err := s.fixStart(parts[1])
+		if err != nil {
+			return err
+		}
+		s.reply(w, status, body)
+		return nil
+	}
+	if len(parts) == 3 && parts[0] == "modules" && (parts[2] == "on" || parts[2] == "off") {
+		status, body, err := s.moduleAction(parts[1], parts[2], payload)
+		if err != nil {
+			return err
+		}
+		s.reply(w, status, body)
+		return nil
+	}
 	// Task 27: /wol/local-ai (последним, как в Python _post).
 	if path == "/wol/local-ai" {
 		if !localAIMACRe.MatchString(s.localAI.MAC) {

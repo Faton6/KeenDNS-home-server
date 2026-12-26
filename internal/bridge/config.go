@@ -2,7 +2,7 @@
 // (systemd unit lab-bridge.service, порт 8790). Task 25 — HTTP-ядро,
 // токены, задания, /services/status, /hermes/*, /disk, Sanitize и audit;
 // Task 26 — OmniRoute-адаптер; Task 27 — local-AI/WoL, weekbackup, network;
-// маршруты updates/modules и cmd/lab-bridge (Task 28) — дальше.
+// Task 28 — updates, ИИ-воркер fix, modules, планировщик, cmd/lab-bridge.
 package bridge
 
 import (
@@ -34,8 +34,11 @@ type Config struct {
 	Now        func() time.Time                                        // nil → time.Now
 	ReadFile   func(string) ([]byte, error)                            // nil → os.ReadFile
 	Tick       time.Duration                                           // период планировщика модулей; default 10s (тесты — 10ms)
+	FixPoll    time.Duration                                           // пауза опроса Hermes-рана в fix_start; default 5s (тесты — мс)
+	FixTimeout time.Duration                                           // общий лимит наблюдения за fix-раном; default 30m
+	ModuleWait time.Duration                                           // пауза wait_module_state; default 1s (тесты — мс)
 	HTTPClient func(timeout time.Duration, follow bool) *http.Client   // nil → httpx.Client
-	BaseURLs   map[string]string                                       // переопределения базовых URL внешних сервисов (тесты): "omniroute"
+	BaseURLs   map[string]string                                       // переопределения базовых URL (тесты): "omniroute", "hermes"
 	DialTCP    func(host string, port int, timeout time.Duration) bool // TCP-проба local-AI; nil → реальный dial
 	WOLAddr    string                                                  // UDP-адрес WoL-пакета; default 255.255.255.255:9 (тесты — 127.0.0.1:port)
 	ProcNetDev string                                                  // путь /proc/net/dev для network_state; default /proc/net/dev
@@ -89,6 +92,15 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Tick <= 0 {
 		cfg.Tick = defaultTick
 	}
+	if cfg.FixPoll <= 0 {
+		cfg.FixPoll = fixPollDefault
+	}
+	if cfg.FixTimeout <= 0 {
+		cfg.FixTimeout = fixDeadlineDefault
+	}
+	if cfg.ModuleWait <= 0 {
+		cfg.ModuleWait = moduleWaitDefault
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = httpx.Client
 	}
@@ -112,6 +124,14 @@ func New(cfg Config) (*Server, error) {
 		omniURL = override
 	}
 	omniURL = strings.TrimRight(omniURL, "/")
+	// HERMES_URL как HERMES_URL в lab_bridge.py: прод-дефолт
+	// http://127.0.0.1:8642, хвостовые '/' срезаются (rstrip("/")); тесты
+	// подменяют Config.BaseURLs["hermes"].
+	hermesURL := envDefault(cfg.LookupEnv, "HERMES_URL", hermesDefaultURL)
+	if override := cfg.BaseURLs["hermes"]; override != "" {
+		hermesURL = override
+	}
+	hermesURL = strings.TrimRight(hermesURL, "/")
 	read := cfg.Env("LAB_TOKEN_READ")
 	control := cfg.Env("LAB_TOKEN_CONTROL")
 	if read == "" || control == "" || read == control ||
@@ -134,14 +154,21 @@ func New(cfg Config) (*Server, error) {
 		stateDir = defaultStateDir
 	}
 	s := &Server{
-		cfg:         cfg,
-		readAuth:    read,
-		controlAuth: control,
-		stateDir:    stateDir,
-		auditPath:   filepath.Join(stateDir, "audit.log"),
-		tick:        cfg.Tick,
-		diskPaths:   append([]string(nil), defaultDiskPaths...),
-		omniURL:     omniURL,
+		cfg:              cfg,
+		readAuth:         read,
+		controlAuth:      control,
+		stateDir:         stateDir,
+		auditPath:        filepath.Join(stateDir, "audit.log"),
+		tick:             cfg.Tick,
+		diskPaths:        append([]string(nil), defaultDiskPaths...),
+		omniURL:          omniURL,
+		hermesURL:        hermesURL,
+		hermesFixKey:     cfg.Env("HERMES_FIX_KEY"),
+		hermesFixProfile: envDefault(cfg.LookupEnv, "HERMES_FIX_PROFILE", "platform"),
+		updatesDir:       envDefault(cfg.LookupEnv, "UPDATES_DIR", updatesDirDefault),
+		fixPoll:          cfg.FixPoll,
+		fixTimeout:       cfg.FixTimeout,
+		moduleWait:       cfg.ModuleWait,
 		localAI: localAIConfig{
 			Host:       envDefault(cfg.LookupEnv, "LOCAL_AI_HOST", localAIDefaultHost),
 			MAC:        strings.TrimSpace(cfg.Env("LOCAL_AI_MAC")),
